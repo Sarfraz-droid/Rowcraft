@@ -17,6 +17,23 @@ vi.mock("@tanstack/react-virtual", () => ({
 afterEach(cleanup);
 const result = { columns: ["Name"], rows: Array.from({ length: 63 }, (_, index) => [`Record ${index + 1}`]), summary: "63 rows" };
 
+it("opens the entire selected read-only row with untruncated values", () => {
+  const emails = JSON.stringify(Array.from({ length: 40 }, (_, index) => `person${index}@example.test`));
+  const data = { columns: ["Type", "Emails", "Count"], rows: [[null, emails, 40]], summary: "1 row" };
+  render(<ResultGrid result={data} readOnly="Aggregated query." />);
+  // The grid cuts long text short; the row details show all of it.
+  const cell = screen.getByRole("gridcell", { name: /^\["person0@example\.test"/ });
+  expect(cell.textContent!.endsWith("…")).toBe(true);
+  fireEvent.click(cell);
+  fireEvent.click(screen.getByRole("button", { name: "View row" }));
+  const details = screen.getByRole("dialog", { name: "Row 1" });
+  expect(details.textContent).toContain(emails);
+  expect(details.textContent).toContain("NULL");
+  expect(details.textContent).toContain("Count");
+  fireEvent.click(screen.getByRole("button", { name: "Close row details" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 it("pages returned rows with absolute row numbers and disables navigation at the boundaries", () => {
   render(<ResultGrid result={result} />);
   expect(screen.getByRole("status").textContent).toBe("1–25 of 63 rows");
@@ -49,7 +66,6 @@ it("resets to the first page when changing page size or receiving a new result",
 it("handles empty results without an invalid range or an enabled next page", () => {
   render(<ResultGrid result={{ ...result, rows: [] }} />);
   expect(screen.getByRole("status").textContent).toBe("0 of 0 rows");
-  expect(screen.getByText("Page 1 of 1")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Next page" }).hasAttribute("disabled")).toBe(true);
 });
 

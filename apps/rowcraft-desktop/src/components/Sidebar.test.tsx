@@ -48,7 +48,7 @@ it("collapses connections independently of open editors and preserves the source
   fireEvent.click(connections);
   expect(connections.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("textbox", { name: "Find a data source" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Open editors" }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: "Open editors" }).getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(connections);
   expect((screen.getByRole("textbox", { name: "Find a data source" }) as HTMLInputElement).value).toBe("Beta");
   expect(screen.getByRole("button", { name: /Beta mysql/ })).toBeTruthy();

@@ -19,7 +19,8 @@ const icons: Record<WorkspaceTab["kind"], IconName> = {
 };
 
 export function OpenEditors({ tabs, activeId, busy, onSelect, onClose, onKeep, onNew, onSaveAll, onCloseAll }: Props) {
-  const [open, setOpen] = useState(true);
+  // The tab strip already lists open tabs, so this stays folded until asked for.
+  const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const panelId = useId();
   const query = search.trim().toLowerCase();

@@ -2,12 +2,13 @@
 
 import type { Cell } from "./api";
 
-export const ROW_HEIGHT = 24;
+export const ROW_HEIGHT = 22;
 export const GUTTER_WIDTH = 56;
 const MIN_COL_WIDTH = 80;
 const MAX_COL_WIDTH = 360;
 const CHAR_WIDTH = 8;
 const SAMPLE_ROWS = 200;
+const MAX_CELL_CHARS = 500;
 
 export interface CellLabel {
   text: string;
@@ -23,9 +24,12 @@ export function cellLabel(cell: Cell): CellLabel {
       return { text: String(cell), dim: false, numeric: false };
     case "number":
       return { text: String(cell), dim: false, numeric: true };
-    case "string":
-      // A newline would break the single-line row height.
-      return { text: cell.replace(/[\r\n]/g, " "), dim: false, numeric: false };
+    case "string": {
+      // A newline would break the single-line row height; a cell never shows more than fits, so long
+      // text is cut before it reaches the DOM (the row details show the whole value).
+      const shown = cell.length > MAX_CELL_CHARS ? `${cell.slice(0, MAX_CELL_CHARS)}…` : cell;
+      return { text: shown.replace(/[\r\n]/g, " "), dim: false, numeric: false };
+    }
     default:
       return { text: `<${cell.bytes} bytes>`, dim: true, numeric: false };
   }

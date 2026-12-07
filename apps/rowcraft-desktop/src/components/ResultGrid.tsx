@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import type { Cell, QueryOutput, RowChanges } from "../api";
 import { GUTTER_WIDTH, ROW_HEIGHT, cellLabel, columnWidth } from "../grid";
@@ -34,6 +34,35 @@ const cloneEdits = (edits: PendingEdits): PendingEdits => ({
 const isBinary = (cell: Cell | undefined) => cell !== null && typeof cell === "object";
 const plural = (count: number, word: string) => `${word}${count === 1 ? "" : "s"}`;
 
+function RowDetails({ row, fields, onClose }: { row: number; fields: { name: string; text: string; dim: boolean }[]; onClose(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => { if (element?.open) element.close(); };
+  }, []);
+  const close = () => { dialog.current?.close(); onClose(); };
+  return (
+    <dialog ref={dialog} className="dialog row-details" aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}>
+      <div className="dialog-form">
+        <header className="dialog-head row-details-head">
+          <h2 id={title}>Row {row.toLocaleString()}</h2>
+          <button type="button" className="icon-button" aria-label="Close row details" title="Close row details" autoFocus onClick={close}><Icon name="close" /></button>
+        </header>
+        <dl className="row-details-fields" tabIndex={0} aria-label="Column values">
+          {fields.map(({ name, text, dim }, index) => (
+            <div key={index}>
+              <dt>{name}</dt>
+              <dd className={dim ? "dim" : undefined}>{text}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </dialog>
+  );
+}
+
 /** Only the rows in view are in the DOM, so a large result scrolls as smoothly as a small one. */
 export function ResultGrid({ result, editing, readOnly }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -54,6 +83,10 @@ export function ResultGrid({ result, editing, readOnly }: Props) {
   const [selection, setSelection] = useState<{ result: QueryOutput | null; rows: Set<number>; anchor: number | null }>({ result, rows: new Set(), anchor: null });
   const selected = selection.result === result ? selection.rows : new Set<number>();
   const anchor = selection.result === result ? selection.anchor : null;
+  const singleRow = selected.size === 1 ? selected.values().next().value : undefined;
+  const [inspected, setInspected] = useState<{ result: QueryOutput | null; row: number } | null>(null);
+  const inspectedRow = inspected?.result === result && inspected.row < total ? inspected.row : null;
+  const inspectRow = (row: number) => setInspected({ result, row });
   const [saving, setSaving] = useState(false);
   const [editor, setEditor] = useState<{ result: QueryOutput | null; row: number; col: number; text: string } | null>(null);
   const activeEditor = editor?.result === result ? editor : null;
@@ -221,10 +254,11 @@ export function ResultGrid({ result, editing, readOnly }: Props) {
         else if ((event.key === "Delete" || event.key === "Backspace") && selected.size && editing && !deleteBlocked) { event.preventDefault(); toggleDelete(); }
         else if (event.key === "a" && mod && total) { event.preventDefault(); select(new Set(Array.from({ length: total }, (_, i) => i)), null); }
         else if (event.key === "s" && mod && editing) { event.preventDefault(); void save(); }
-        else if ((event.key === "Enter" || event.key === "F2") && selected.size === 1 && editing) {
-          const [row = 0] = selected;
-          const col = nextEditable(row, -1, 1);
-          if (col !== null) { event.preventDefault(); startEdit(row, col); }
+        else if (singleRow !== undefined && (event.key === "Enter" || (event.key === "F2" && editing))) {
+          event.preventDefault();
+          const col = nextEditable(singleRow, -1, 1);
+          if (col !== null) startEdit(singleRow, col);
+          else if (event.key === "Enter") inspectRow(singleRow);
         }
       }}>
       <div className="grid-inner tw:min-w-full" style={{ width }}>
@@ -294,8 +328,16 @@ export function ResultGrid({ result, editing, readOnly }: Props) {
                 const label = cell.placeholder ? { text: "DEFAULT", dim: true, numeric: false } : cellLabel(cell.value);
                 const cls = `grid-cell${label.dim ? " dim" : ""}${label.numeric ? " num" : ""}${cell.changed ? " edited" : ""}`;
                 return (
-                  <div className={cls} role="gridcell" key={c} title={label.text} aria-readonly={editing ? !canEdit(index, c) : undefined}
-                    onDoubleClick={event => { event.stopPropagation(); startEdit(index, c); }}
+                  <div className={cls} role="gridcell" key={c} aria-readonly={!canEdit(index, c)}
+                    onDoubleClick={event => {
+                      event.stopPropagation();
+                      if (editing) startEdit(index, c);
+                      else {
+                        select(new Set([index]), index);
+                        scroller.current?.focus();
+                        inspectRow(index);
+                      }
+                    }}
                     onContextMenu={event => {
                       event.preventDefault();
                       if (!selected.has(index)) select(new Set([index]), index);
@@ -312,6 +354,7 @@ export function ResultGrid({ result, editing, readOnly }: Props) {
       </div>
     </div>
     {menu && menuCell && <div className="grid-menu" role="menu" aria-label="Cell actions" style={{ left: menu.x, top: menu.y }} onKeyDown={event => { if (event.key === "Escape") { setMenu(null); scroller.current?.focus(); } }}>
+      {menuItem("View row", () => { scroller.current?.focus(); inspectRow(menu.row); })}
       {editing && <>
         {menuItem("Edit value", () => startEdit(menu.row, menu.col), menuBlocked)}
         {menuItem("Set to NULL", () => setCell(menu.row, menu.col, null), menuBlocked)}
@@ -328,18 +371,20 @@ export function ResultGrid({ result, editing, readOnly }: Props) {
         {menuItem(deleteLabel, toggleDelete, deleteBlocked)}
       </>}
     </div>}
-    <nav className="result-pagination" aria-label="Result pagination">
-      <div className="result-page-size"><span>Rows per page</span><SelectField aria-label="Rows per page" value={String(pageSize)} options={pageSizes} onValueChange={value => { setPageSize(Number(value)); setPagination({ result, page: 0 }); }} /></div>
-      {editing && <button type="button" className="btn ghost" disabled={!!unavailable} title={unavailable ?? "Add a new row"} onClick={() => addRow()}><Icon name="plus" size={12} />Add row</button>}
-      {rows.length > 0 && <button type="button" className="btn ghost" title={selected.size ? "Copy the selected rows as a Markdown table" : "Copy all rows as a Markdown table"} onClick={copyMarkdown}><Icon name="copy" size={12} />{copied ? "Copied" : selected.size ? "Copy selected as Markdown" : "Copy as Markdown"}</button>}
-      {!editing && readOnly && <span className="result-readonly" title={readOnly}>Read-only</span>}
-      {selected.size > 0 && <div className="result-selection" role="group" aria-label="Selected rows">
-        <span className="tw:tabular-nums">{selected.size.toLocaleString()} selected</span>
-        <button type="button" className="btn ghost" onClick={() => select(new Set(), null)}>Clear</button>
-        {editing && <button type="button" className="btn ghost result-delete" disabled={!!deleteBlocked} title={deleteBlocked ?? (restoring ? "Keep the selected rows" : "Mark the selected rows for deletion")} onClick={toggleDelete}>
-          <Icon name="minus" size={12} />{deleteLabel}
-        </button>}
-      </div>}
+    <div className="result-pagination">
+      <div className="result-grid-actions" role="group" aria-label="Result actions">
+        {editing && <button type="button" className="btn ghost" disabled={!!unavailable} title={unavailable ?? "Add a new row"} onClick={() => addRow()}><Icon name="plus" size={12} />Add row</button>}
+        {rows.length > 0 && <button type="button" className="icon-button" aria-label={copied ? "Copied" : selected.size ? "Copy selected as Markdown" : "Copy as Markdown"} title={copied ? "Copied" : selected.size ? "Copy selected as Markdown" : "Copy as Markdown"} onClick={copyMarkdown}><Icon name={copied ? "check" : "copy"} size={14} /></button>}
+        {singleRow !== undefined && <button type="button" className="btn ghost" onClick={() => inspectRow(singleRow)}>View row</button>}
+        {!editing && readOnly && <span className="result-readonly" title={readOnly}>Read-only</span>}
+        {selected.size > 0 && <div className="result-selection" role="group" aria-label="Selected rows">
+          {singleRow === undefined && <span className="tw:tabular-nums">{selected.size.toLocaleString()} selected</span>}
+          <button type="button" className="icon-button" aria-label="Clear selection" title="Clear selection" onClick={() => select(new Set(), null)}><Icon name="close" size={12} /></button>
+          {editing && <button type="button" className="btn ghost result-delete" disabled={!!deleteBlocked} title={deleteBlocked ?? (restoring ? "Keep the selected rows" : "Mark the selected rows for deletion")} onClick={toggleDelete}>
+            <Icon name="minus" size={12} />{deleteLabel}
+          </button>}
+        </div>}
+      </div>
       {changeCount > 0 && <div className="result-changes" role="group" aria-label="Pending changes">
         <span className="tw:tabular-nums">{changeCount.toLocaleString()} pending {plural(changeCount, "change")}</span>
         <button type="button" className="btn ghost" disabled={saving} onClick={discard}>Discard</button>
@@ -347,15 +392,20 @@ export function ResultGrid({ result, editing, readOnly }: Props) {
           <Icon name="check" size={12} />{saving ? "Saving…" : "Save"}
         </button>
       </div>}
-      <span className="result-row-range" role="status">{total ? `${(start + 1).toLocaleString()}–${end.toLocaleString()}` : "0"} of {total.toLocaleString()} rows</span>
-      <div className="result-page-controls">
-        <span>Page {page + 1} of {pageCount.toLocaleString()}</span>
+      <nav className="result-page-controls" aria-label="Result pagination">
+        <div className="result-page-size"><SelectField aria-label="Rows per page" title="Rows per page" value={String(pageSize)} options={pageSizes} onValueChange={value => { setPageSize(Number(value)); setPagination({ result, page: 0 }); }} /></div>
+        <span className="result-row-range" role="status">{total ? `${(start + 1).toLocaleString()}–${end.toLocaleString()}` : "0"} of {total.toLocaleString()} rows</span>
         <button type="button" className="icon-button" aria-label="First page" title="First page" disabled={page === 0} onClick={() => goToPage(0)}><Icon name="chevronLeft" size={12} /><Icon name="chevronLeft" size={12} /></button>
         <button type="button" className="icon-button" aria-label="Previous page" title="Previous page" disabled={page === 0} onClick={() => goToPage(page - 1)}><Icon name="chevronLeft" size={14} /></button>
         <button type="button" className="icon-button" aria-label="Next page" title="Next page" disabled={page >= pageCount - 1} onClick={() => goToPage(page + 1)}><Icon name="chevronRight" size={14} /></button>
         <button type="button" className="icon-button" aria-label="Last page" title="Last page" disabled={page >= pageCount - 1} onClick={() => goToPage(pageCount - 1)}><Icon name="chevronRight" size={12} /><Icon name="chevronRight" size={12} /></button>
-      </div>
-    </nav>
+      </nav>
+    </div>
+    {inspectedRow !== null && <RowDetails row={inspectedRow + 1} fields={result.columns.map((name, col) => {
+      const cell = cellAt(inspectedRow, col);
+      const label = cellLabel(cell.value);
+      return { name, text: cell.placeholder ? "DEFAULT" : typeof cell.value === "string" ? cell.value : label.text, dim: label.dim };
+    })} onClose={() => setInspected(null)} />}
     </div>
   );
 }

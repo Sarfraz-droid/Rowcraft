@@ -9,7 +9,7 @@ it("runs header actions while collapsed without toggling the accordion", () => {
   const onNew = vi.fn(), onSaveAll = vi.fn(), onCloseAll = vi.fn();
   const { rerender } = render(<OpenEditors tabs={tabs} activeId={null} busy={false} onSelect={vi.fn()} onClose={vi.fn()} onNew={onNew} onSaveAll={onSaveAll} onCloseAll={onCloseAll} />);
   const heading = screen.getByRole("button", { name: "Open editors" });
-  fireEvent.click(heading);
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
   const toolbar = within(screen.getByRole("toolbar", { name: "Editor actions" }));
   fireEvent.click(toolbar.getByRole("button", { name: "New console" }));
   fireEvent.click(toolbar.getByRole("button", { name: "Save all editors locally" }));
@@ -32,6 +32,7 @@ const tabs = [
 it("switches and closes the correct tab when titles repeat across sources", () => {
   const onSelect = vi.fn(), onClose = vi.fn();
   render(<OpenEditors tabs={tabs} activeId={tabs[1]!.id} busy={false} onSelect={onSelect} onClose={onClose} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open editors" }));
   const active = screen.getByRole("button", { name: "Console 1 Production" });
   expect(active.getAttribute("aria-current")).toBe("page");
   fireEvent.click(active);
@@ -43,6 +44,7 @@ it("switches and closes the correct tab when titles repeat across sources", () =
 
 it("filters by title, source, and schema and collapses without losing the filter", () => {
   render(<OpenEditors tabs={tabs} activeId={null} busy={false} onSelect={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open editors" }));
   const search = screen.getByRole("textbox", { name: "Find an open editor" });
   const list = screen.getByRole("list", { name: "Open tabs" });
   for (const [query, count] of [["users", 1], ["Production", 2], ["public", 1], ["missing", 0]] as const) {
@@ -62,6 +64,7 @@ it("filters by title, source, and schema and collapses without losing the filter
 
 it("disables tab actions while busy and handles an empty workspace", () => {
   const { rerender } = render(<OpenEditors tabs={tabs} activeId={null} busy onSelect={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open editors" }));
   for (const button of within(screen.getByRole("list")).getAllByRole("button")) expect((button as HTMLButtonElement).disabled).toBe(true);
   rerender(<OpenEditors tabs={[]} activeId={null} busy={false} onSelect={vi.fn()} onClose={vi.fn()} />);
   expect(screen.getByText("No open editors.")).toBeTruthy();

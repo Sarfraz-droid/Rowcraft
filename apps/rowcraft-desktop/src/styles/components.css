@@ -619,6 +619,10 @@
   .source-nav-item { @apply tw:flex; @apply tw:items-center; @apply tw:gap-[9px]; @apply tw:w-full; @apply tw:[padding:8px_9px]; @apply tw:[border:0]; @apply tw:rounded-control; @apply tw:bg-transparent; @apply tw:text-muted-foreground; @apply tw:text-meta; @apply tw:text-left; }
   .source-nav-item:hover { @apply tw:bg-hover tw:text-foreground; }
   .source-nav-item.selected { @apply tw:text-accent-foreground tw:bg-selection; }
+  .source-views { @apply tw:flex tw:items-center tw:gap-[2px] tw:py-[2px]; }
+  .source-view { @apply tw:w-[26px] tw:h-[24px] tw:text-muted-foreground; }
+  .source-view:hover { @apply tw:text-foreground; }
+  .source-view.selected { @apply tw:text-accent-foreground tw:bg-selection; }
   .source-explorer { @apply tw:[border-top:1px_solid_var(--border)]; @apply tw:mt-[12px]; @apply tw:pt-[7px]; }
   .explorer-heading { @apply tw:flex tw:items-center tw:justify-between tw:text-muted-foreground tw:text-caption tw:[padding:0_5px_4px]; }
   .sidebar-footer { @apply tw:[border-top:1px_solid_var(--border)]; @apply tw:flex; @apply tw:gap-[8px]; @apply tw:items-center; @apply tw:[padding:11px_12px]; @apply tw:text-muted-foreground; @apply tw:text-caption; }
@@ -662,10 +666,9 @@
   .result-switch { @apply tw:flex tw:items-center tw:gap-[17px] tw:h-full; }
   .result-switch button { @apply tw:h-full; @apply tw:flex; @apply tw:items-center; @apply tw:gap-[7px]; @apply tw:[padding:0_3px]; @apply tw:[border:0]; @apply tw:[border-bottom:2px_solid_transparent]; @apply tw:bg-transparent; @apply tw:text-meta; @apply tw:text-muted-foreground; }
   .result-switch button.active { @apply tw:text-foreground; @apply tw:[border-bottom-color:var(--primary)]; }
-  .result-switch button > span { @apply tw:text-caption tw:[padding:2px_4px] tw:bg-hover tw:rounded-compact; }
   .result-summary { @apply tw:text-muted-foreground tw:text-caption tw:whitespace-nowrap tw:overflow-hidden tw:text-ellipsis; }
   .grid { @apply tw:text-label; }
-  .grid-cell { @apply tw:[padding:5px_10px]; }
+  .grid-cell { @apply tw:[padding:3px_8px] tw:leading-[16px]; }
   .grid-row.odd { @apply tw:[background:color-mix(in_srgb,var(--panel)_60%,var(--bg))]; }
   .grid-head { @apply tw:font-medium tw:text-meta; }
   .grid-empty { @apply tw:h-full tw:min-h-[100px] tw:flex tw:items-center tw:justify-center tw:text-label; }

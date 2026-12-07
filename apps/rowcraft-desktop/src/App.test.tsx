@@ -116,6 +116,7 @@ describe("workspace document interactions", () => {
 
   it("keeps one settings gear with the assistant open or collapsed", async () => {
     await start();
+    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant sidebar" }));
     expect(screen.getAllByRole("button", { name: "Settings" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "AI settings" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close SQL assistant" }));
@@ -235,24 +236,25 @@ describe("workspace document interactions", () => {
     expect(api.runQuery).not.toHaveBeenCalled();
   });
 
-  it("shows the AI sidebar and opens inline editing with Command Option K", async () => {
+  it("starts with the AI sidebar collapsed and opens inline editing with Command Option K", async () => {
     await start();
-    expect(screen.getByRole("complementary", { name: "AI assistant" })).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "AI assistant" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "AI assistant" })).toBeNull();
     fireEvent.keyDown(window, { key: "k", metaKey: true, altKey: true });
     expect(screen.getByRole("region", { name: "Inline AI edit" })).toBeTruthy();
     expect(api.runQuery).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Inline SQL instruction" }), { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Inline AI edit" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Close SQL assistant" }));
-    expect(screen.queryByRole("complementary", { name: "AI assistant" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open AI assistant sidebar" }));
     expect(screen.getByRole("complementary", { name: "AI assistant" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close SQL assistant" }));
+    expect(screen.queryByRole("complementary", { name: "AI assistant" })).toBeNull();
   });
 
   it("switches the right sidebar to curl commands for the active console", async () => {
     await start();
     fireEvent.change(screen.getByRole("textbox", { name: "SQL editor" }), { target: { value: "select 42" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant sidebar" }));
     fireEvent.click(screen.getByRole("button", { name: "Show HTTP API" }));
     const panel = screen.getByRole("complementary", { name: "HTTP API" });
     expect(screen.queryByRole("complementary", { name: "AI assistant" })).toBeNull();
