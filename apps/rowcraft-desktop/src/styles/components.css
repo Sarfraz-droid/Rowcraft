@@ -619,10 +619,12 @@
   .source-nav-item { @apply tw:flex; @apply tw:items-center; @apply tw:gap-[9px]; @apply tw:w-full; @apply tw:[padding:8px_9px]; @apply tw:[border:0]; @apply tw:rounded-control; @apply tw:bg-transparent; @apply tw:text-muted-foreground; @apply tw:text-meta; @apply tw:text-left; }
   .source-nav-item:hover { @apply tw:bg-hover tw:text-foreground; }
   .source-nav-item.selected { @apply tw:text-accent-foreground tw:bg-selection; }
-  .source-views { @apply tw:flex tw:items-center tw:gap-[2px] tw:py-[2px]; }
-  .source-view { @apply tw:w-[26px] tw:h-[24px] tw:text-muted-foreground; }
-  .source-view:hover { @apply tw:text-foreground; }
-  .source-view.selected { @apply tw:text-accent-foreground tw:bg-selection; }
+  /* Per-connection views: a quiet row of compact icon buttons, sized like the tables toolbar. */
+  .source-views { @apply tw:flex tw:items-center tw:gap-[2px] tw:[padding:2px_0_4px_4px]; }
+  .sidebar .source-view-link { @apply tw:size-[24px] tw:p-0 tw:text-muted-foreground; }
+  .sidebar .source-view-link:hover:not(:disabled) { @apply tw:text-foreground tw:bg-hover; }
+  .sidebar .source-view-link.selected { @apply tw:text-foreground tw:bg-selection; }
+  .sidebar .source-view-link:focus-visible { @apply tw:[outline:2px_solid_var(--ring)] tw:outline-offset-[-2px] tw:transition-none; }
   .source-explorer { @apply tw:[border-top:1px_solid_var(--border)]; @apply tw:mt-[12px]; @apply tw:pt-[7px]; }
   .explorer-heading { @apply tw:flex tw:items-center tw:justify-between tw:text-muted-foreground tw:text-caption tw:[padding:0_5px_4px]; }
   .sidebar-footer { @apply tw:[border-top:1px_solid_var(--border)]; @apply tw:flex; @apply tw:gap-[8px]; @apply tw:items-center; @apply tw:[padding:11px_12px]; @apply tw:text-muted-foreground; @apply tw:text-caption; }
