@@ -1,0 +1,293 @@
+/* Hallmark · v2.0.0 · scope: app · shape: app screen · redesign: full · genre: modern-minimal · theme: Rowcraft DESIGN.md · signature: query editor and results */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V3 · most constrained: variety, kept the familiar panes and clarified their actions */
+
+@layer components {
+  :root {
+    --workbench-error-ink: color-mix(in srgb, var(--destructive) 70%, var(--foreground));
+  }
+
+  html, body {
+    overflow-x: clip;
+    overflow-y: clip;
+  }
+
+  .slim-workbench :is(button, input, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+    transition: none;
+  }
+
+  .slim-workbench :is(.sidebar-add, .workspace-add-tab, .source-view-link, .console-query-help summary):active {
+    background: var(--selection);
+  }
+
+  .slim-workbench .sidebar-head {
+    min-height: 42px;
+    height: auto;
+    gap: 8px;
+  }
+
+  .slim-workbench .workspace-switcher {
+    flex: 1;
+    max-width: none;
+    min-height: 32px;
+    gap: 4px;
+  }
+
+  .sidebar-add {
+    margin-inline-start: auto;
+    white-space: nowrap;
+  }
+
+  .slim-workbench .connections-heading {
+    margin-bottom: 4px;
+  }
+
+  .slim-workbench .sidebar .source-search {
+    height: auto;
+    min-height: 34px;
+    padding: 0 8px;
+    border-color: var(--muted-foreground);
+  }
+
+  .slim-workbench .sidebar .source-search:focus-within {
+    border-color: var(--primary);
+  }
+
+  .slim-workbench .sidebar .source-search input {
+    min-height: 32px;
+    font-size: 11px;
+  }
+
+  .slim-workbench :is(.source-search kbd, .breadcrumb-source, .statusbar .message) {
+    font-size: 11px;
+  }
+
+  .slim-workbench .open-editors {
+    border-top: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .sidebar-empty {
+    margin: 4px 12px;
+    color: var(--muted-foreground);
+    font-size: 11px;
+  }
+
+  .slim-workbench .source-views {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 2px;
+    padding: 4px 0 8px;
+  }
+
+  .slim-workbench .sidebar .source-view-link {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    min-height: 28px;
+    padding: 4px;
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .source-view-link svg, .session-state svg {
+    flex: none;
+  }
+
+  .source-view-link span {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+
+  .slim-workbench .sidebar .source-view-link:hover:enabled {
+    background: var(--hover);
+    color: var(--foreground);
+  }
+
+  .slim-workbench .sidebar .source-view-link.selected,
+  .slim-workbench .sidebar .source-view-link:active:enabled {
+    background: var(--selection);
+    color: var(--foreground);
+  }
+
+  .slim-workbench .sidebar .source-view-link:disabled {
+    background: var(--surface);
+    color: var(--muted-foreground);
+    cursor: not-allowed;
+  }
+
+  .breadcrumb-source {
+    color: var(--foreground);
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+
+  .session-state svg {
+    color: var(--success);
+  }
+
+  .slim-workbench .workspace-add-tab {
+    width: auto;
+    padding-inline: 8px;
+    gap: 4px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .slim-workbench .welcome-workspace {
+    align-items: center;
+    text-align: start;
+    overflow-y: auto;
+  }
+
+  .workspace-start {
+    box-sizing: border-box;
+    width: min(100%, 440px);
+    padding: 20px 0 24px 20px;
+    border-inline-start: 2px solid var(--border);
+  }
+
+  .workspace-start img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin-bottom: 20px;
+  }
+
+  .slim-workbench .workspace-start h1 {
+    min-width: 0;
+    margin-bottom: 8px;
+    @apply tw:text-title;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+    text-wrap: balance;
+  }
+
+  .slim-workbench .workspace-start p {
+    margin: 0 0 16px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .workspace-start-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .workspace-start-actions .btn, .slim-workbench .run-button {
+    min-height: 30px;
+  }
+
+  .workspace-start-actions .btn {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    text-align: start;
+  }
+
+  .slim-workbench .console-toolbar {
+    position: relative;
+    min-height: 38px;
+    height: auto;
+    padding-block: 4px;
+    gap: 4px 12px;
+  }
+
+  .console-context {
+    flex-wrap: wrap;
+  }
+
+  .console-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-inline-start: auto;
+  }
+
+  .inline-ai-hint {
+    color: var(--muted-foreground);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .slim-workbench .console-query-help {
+    border: 0;
+  }
+
+  .slim-workbench .console-query-help summary {
+    padding: 4px 8px;
+    color: var(--foreground);
+  }
+
+  .console-query-help summary:hover {
+    background: var(--hover);
+  }
+
+  .slim-workbench .query-examples {
+    position: absolute;
+    z-index: 9;
+    inset-block-start: 100%;
+    inset-inline-start: 12px;
+    box-sizing: border-box;
+    width: min(392px, calc(100% - 24px));
+    padding: 4px 12px 8px;
+    border: 1px solid var(--border);
+    background: var(--popover);
+    box-shadow: var(--shadow-md);
+  }
+
+  .slim-workbench :is(.error-notice-heading, .statusbar .message.error) {
+    color: var(--workbench-error-ink);
+  }
+
+  @media (max-width: 900px) {
+    .inline-ai-hint {
+      display: none;
+    }
+  }
+
+  @media (max-width: 620px) {
+    .workspace-start {
+      padding-inline-start: 12px;
+    }
+
+    .run-button kbd {
+      display: none;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .slim-workbench .sidebar {
+      width: 128px;
+      min-width: 128px;
+    }
+
+    .slim-workbench .welcome-workspace {
+      padding: 12px;
+    }
+
+    .workspace-start {
+      padding-inline-start: 8px;
+    }
+
+    .workspace-start-actions .btn {
+      white-space: nowrap;
+    }
+
+    .workspace-start-actions .btn svg {
+      display: none;
+    }
+  }
+}

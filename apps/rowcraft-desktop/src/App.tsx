@@ -42,6 +42,7 @@ type AddKind = "source" | "sqlite" | "driver";
 
 export function App() {
   const [allSources, setSources] = useState<SourceSummary[]>([]);
+  const [loadingSources, setLoadingSources] = useState(true);
   const [workspaceSettings, setWorkspaceSettings] = useState(loadWorkspaces);
   const workspace = workspaceSettings.workspaces.find((item) => item.id === workspaceSettings.activeId)!;
   const sources = allSources.filter((item) => workspace.sources.includes(item.name));
@@ -133,7 +134,8 @@ export function App() {
   }, [editorPreferences.fontSize]);
   useEffect(() => {
     api.bootstrap().then((boot) => { setSources(boot.sources); setWorkspaceSettings((before) => reconcileWorkspaceSources(before, boot.sources.map((item) => item.name))); if (boot.startup_error) setMessage({ kind: "error", text: boot.startup_error }); })
-      .catch((e: unknown) => setMessage({ kind: "error", text: errorText(e) }));
+      .catch((e: unknown) => setMessage({ kind: "error", text: errorText(e) }))
+      .finally(() => setLoadingSources(false));
   }, []);
 
   useEffect(() => {
@@ -402,6 +404,14 @@ export function App() {
         top: Math.max(8, Math.min(pane && coordinates ? (coordinates.bottom - pane.top) / scale + 8 : 16, (pane ? pane.height / scale : 400) - 360)),
       });
   };
+  const focusConnections = () => {
+    setSidebarHidden(false);
+    requestAnimationFrame(() => {
+      const toggle = document.getElementById("connections-toggle");
+      if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+      requestAnimationFrame(() => document.getElementById("source-search")?.focus());
+    });
+  };
   const keyboardAction = useRef<(event: KeyboardEvent) => void>(() => {});
   keyboardAction.current = (event) => {
     if (!(event.metaKey || event.ctrlKey)) return;
@@ -426,11 +436,7 @@ export function App() {
       return;
     }
     if (inlineTarget || (event.target instanceof HTMLElement && event.target.closest(".ai-assistant-sidebar"))) return;
-    if (event.key.toLowerCase() === "k") { event.preventDefault(); setSidebarHidden(false); requestAnimationFrame(() => {
-      const toggle = document.getElementById("connections-toggle");
-      if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-      requestAnimationFrame(() => document.getElementById("source-search")?.focus());
-    }); }
+    if (event.key.toLowerCase() === "k") { event.preventDefault(); focusConnections(); }
     if (event.key === "Enter" && active?.kind === "console") { event.preventDefault(); event.stopPropagation(); void runTab(active.id); }
     if (event.key.toLowerCase() === "t" && selected) { event.preventDefault(); void openView(selected, "console", {}, true); }
     if (event.key.toLowerCase() === "w" && active) { event.preventDefault(); void closeTab(active.id); }
@@ -478,11 +484,57 @@ export function App() {
         if (busy) return;
         updateTabs(() => []); editors.current.clear(); paneElements.current.clear(); activate(null);
         requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.workspace-add-tab')?.focus());
-      }} tabs={tabs} activeTabId={activeId} onSelectTab={id => void selectTab(id)} onCloseTab={id => void closeTab(id)} key={workspace.id} workspaces={workspaceSettings.workspaces} workspaceId={workspace.id} onSwitchWorkspace={switchWorkspace} onCreateWorkspace={createWorkspace} onRenameWorkspace={renameWorkspace} sources={sources} selected={selected} connected={connected} connectedSources={liveConnections} view={sidebarView} busy={busy} onNavigate={(name, kind) => void openView(name, kind)} onAdd={(kind = "source") => setAdding(kind)} onEdit={name => setEditingSource(name)} onRemove={(name) => void removeSource(name)} catalog={catalog} discovering={!!selected && discovering.includes(selected)} onOpenTable={(schema, table) => selected && void openTable(selected, schema, table)} onOpenSchema={(schema) => selected && void openView(selected, "schema", { schema })} onRefresh={() => selected && void refresh(selected)} onRefreshSource={(name) => void refresh(name)} onNewConsole={(name) => void openView(name, "console", {}, true)} onReconnect={(name) => void operation("connecting", async () => { makeTab(name, "dashboard"); await ensureConnection(name, true); })} hidden={sidebarHidden} />
+      }} tabs={tabs} activeTabId={activeId} onSelectTab={id => void selectTab(id)} onCloseTab={id => void closeTab(id)} key={workspace.id} workspaces={workspaceSettings.workspaces} workspaceId={workspace.id} onSwitchWorkspace={switchWorkspace} onCreateWorkspace={createWorkspace} onRenameWorkspace={renameWorkspace} sources={sources} selected={selected} connected={connected} connectedSources={liveConnections} view={sidebarView} busy={busy} loadingSources={loadingSources} onNavigate={(name, kind) => void openView(name, kind)} onAdd={(kind = "source") => setAdding(kind)} onEdit={name => setEditingSource(name)} onRemove={(name) => void removeSource(name)} catalog={catalog} discovering={!!selected && discovering.includes(selected)} onOpenTable={(schema, table) => selected && void openTable(selected, schema, table)} onOpenSchema={(schema) => selected && void openView(selected, "schema", { schema })} onRefresh={() => selected && void refresh(selected)} onRefreshSource={(name) => void refresh(name)} onNewConsole={(name) => void openView(name, "console", {}, true)} onReconnect={(name) => void operation("connecting", async () => { makeTab(name, "dashboard"); await ensureConnection(name, true); })} hidden={sidebarHidden} />
       <main className="main">
-        <div className="workspace-topbar"><div className="workspace-breadcrumb"><button type="button" className="icon-button" aria-label={sidebarHidden ? "Show sidebar" : "Hide sidebar"} title={sidebarHidden ? "Show sidebar" : "Hide sidebar"} aria-expanded={!sidebarHidden} aria-controls="workspace-sidebar" onClick={() => setSidebarHidden(hidden => !hidden)}><Icon name={sidebarHidden ? "sidebarExpand" : "sidebarCollapse"} size={17} /></button><span className="breadcrumb-source tw:text-foreground tw:whitespace-nowrap tw:overflow-hidden tw:text-ellipsis">{source?.name ?? workspace.name}</span>{active && <><Icon name="chevronRight" size={12} /><span>{active.kind === "table" && active.schema ? `${active.schema}.` : ""}{active.title}</span></>}</div><div className="workspace-controls">{source && <>{!liveConnections.includes(selected ?? "") && <button className="btn" disabled={busy} onClick={() => void operation("connecting", () => ensureConnection(source.name))}>Connect</button>}<span className="session-state"><span className={`connection-dot${liveConnections.includes(selected ?? "") ? " online" : ""}`} />{activity === "connecting" ? "Connecting…" : liveConnections.includes(selected ?? "") ? source.dialect.toUpperCase() : "Disconnected"}</span><button className="icon-button" disabled={busy} onClick={() => void refresh(source.name)} aria-label="Refresh schema" title="Refresh schema"><Icon name="refresh" className={activity === "refreshing" ? "rotating" : ""} /></button></>}<button type="button" className="icon-button" aria-label="Settings" title="Settings" onClick={() => setSettingsSection("general")}><Icon name="settings" /></button><button className="icon-button" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} /></button></div></div>
+        <header className="workspace-topbar">
+          <div className="workspace-breadcrumb">
+            <button type="button" className="icon-button" aria-label={sidebarHidden ? "Show sidebar" : "Hide sidebar"} title={sidebarHidden ? "Show sidebar" : "Hide sidebar"} aria-expanded={!sidebarHidden} aria-controls="workspace-sidebar" onClick={() => setSidebarHidden(hidden => !hidden)}>
+              <Icon name={sidebarHidden ? "sidebarExpand" : "sidebarCollapse"} size={17} />
+            </button>
+            <span className="breadcrumb-source">{source?.name ?? workspace.name}</span>
+            {active && <><Icon name="chevronRight" size={12} /><span>{active.kind === "table" && active.schema ? `${active.schema}.` : ""}{active.title}</span></>}
+          </div>
+          <div className="workspace-controls">
+            {source && <>
+              {liveConnections.includes(source.name)
+                ? <span className="session-state"><Icon name="check" size={12} /> Connected</span>
+                : <button className="btn" disabled={busy} onClick={() => void operation("connecting", () => ensureConnection(source.name))}>{activity === "connecting" ? "Connecting…" : "Connect"}</button>}
+              <button className="icon-button" disabled={busy} onClick={() => void refresh(source.name)} aria-label="Refresh schema" title="Refresh schema"><Icon name="refresh" className={activity === "refreshing" ? "rotating" : ""} /></button>
+            </>}
+            <button type="button" className="icon-button" aria-label="Settings" title="Settings" onClick={() => setSettingsSection("general")}><Icon name="settings" /></button>
+            <button className="icon-button" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} /></button>
+          </div>
+        </header>
         <WorkspaceTabs onKeep={id => patchTab(id, { preview: false })} dialect={source?.dialect} tabs={tabs} activeId={activeId} busy={busy} onSelect={(id) => void selectTab(id)} onClose={(id) => void closeTab(id)} onAdd={addTab} />
-        {!tabs.length && <div className="welcome-workspace"><img src={`/brand/svg/logo-horizontal-${theme === "dark" ? "white" : "dark"}.svg`} alt="Rowcraft" width={158} height={25} className="tw:block tw:mb-[24px] tw:max-w-full tw:h-auto" /><h1>{source ? "Open a workspace tab" : "Open a data source"}</h1><p>{source ? "Open a table from the sidebar or create a console to write SQL." : "Connect a database to explore tables and write SQL."}</p><div className="row">{source ? <><button className="btn primary" onClick={() => addTab("console")}><Icon name="plus" /> New SQL console</button><button className="btn" onClick={() => addTab("databases")}>Browse databases</button></> : <button className="btn primary" onClick={() => setAdding("source")}><Icon name="plus" /> Add data source</button>}</div><div className="welcome-shortcuts"><span><kbd>{IS_MAC ? "⌘" : "Ctrl"} T</kbd> New console</span><span><kbd>{RUN_SHORTCUT}</kbd> Run query</span></div></div>}
+        {!tabs.length && <div className="welcome-workspace">
+          <div className="workspace-start">
+            {loadingSources ? <p role="status">Loading connections…</p> : <>
+              <img src={`/brand/svg/logo-horizontal-${theme === "dark" ? "white" : "dark"}.svg`} alt="Rowcraft" width={158} height={25} />
+              {source ? <>
+                <h1>Start working in {source.name}</h1>
+                <p>Open a query console or browse database objects.</p>
+                <div className="workspace-start-actions">
+                  <button className="btn primary" disabled={busy} onClick={() => addTab("console")}><Icon name="plus" /> New {databaseProfile(source.dialect).console}</button>
+                  <button className="btn" disabled={busy} onClick={() => addTab("databases")}>Browse databases</button>
+                </div>
+              </> : sources.length ? <>
+                <h1>Choose a connection</h1>
+                <p>Open a saved connection to browse its data and run queries.</p>
+                <div className="workspace-start-actions">
+                  <button className="btn primary" onClick={focusConnections}><Icon name="search" /> Find a connection</button>
+                  <button className="btn" onClick={() => setAdding("source")}>Add data source</button>
+                </div>
+              </> : <>
+                <h1>Connect to a database</h1>
+                <p>Add a data source to browse tables and run queries.</p>
+                <div className="workspace-start-actions">
+                  <button className="btn primary" onClick={() => setAdding("source")}><Icon name="plus" /> Add data source</button>
+                  <button className="btn" onClick={() => setAdding("sqlite")}><Icon name="file" /> Open SQLite file</button>
+                </div>
+              </>}
+            </>}
+          </div>
+        </div>}
         {tabs.map((tab) => {
           const tabSource = sources.find((item) => item.name === tab.source) ?? null;
           const tabCatalog = catalogs[tab.source] ?? null;
@@ -491,8 +543,29 @@ export function App() {
           const hasResults = tab.result !== null;
           return <div className="document-panel" key={tab.id} hidden={activeId !== tab.id} role="tabpanel" id={`document-panel-${tab.id}`} aria-labelledby={`document-tab-${tab.id}`}>
             {tab.kind === "console" && <div className="console-workspace">
-              <div className="console-toolbar"><div className="console-context"><label className="console-database-control console-schema-control"><span>{profile.namespace}</span><SelectField aria-label={`${profile.namespace} for ${tab.title}`} value={consoleSchema(tab.schema, tabCatalog)} disabled={busy || !tabCatalog?.schemas.length || !supportsConsoleSchema(tabSource?.dialect ?? "")} title={supportsConsoleSchema(tabSource?.dialect ?? "") ? `${profile.namespace} used for queries` : `${profile.namespace} is set by the connection`} onValueChange={schema => patchTab(tab.id, { schema, result: null, error: undefined })} placeholder={busy ? "Loading schemas…" : "No schemas available"} options={tabCatalog?.schemas.map(schema => ({ value: schema.name, label: schema.name })) ?? []} /></label><span className="dialect-label">{profile.language}</span></div><div className="console-actions tw:flex tw:items-center tw:gap-[16px]"><span className="inline-ai-hint tw:text-muted-foreground tw:text-label tw:whitespace-nowrap"><kbd>{IS_MAC ? "⌘ K" : "Ctrl K"}</kbd> to open inline AI</span>{runningTab === tab.id ? <button type="button" className="btn run-button cancel-button" disabled={cancelling} onClick={() => void cancelRunning()} title="Stop the running query"><span className="spinner" aria-hidden />{cancelling ? "Cancelling…" : <><Icon name="stop" size={13} /> Cancel</>}</button> : <button className="btn primary run-button" disabled={busy} onClick={() => void runTab(tab.id)}><Icon name="play" size={13} /> Run <kbd>{RUN_SHORTCUT}</kbd></button>}</div></div>
-              <QueryHelp dialect={tabSource?.dialect ?? ""} catalog={tabCatalog} schema={consoleSchema(tab.schema, tabCatalog)} onInsert={query => { const editor = editorHandle(tab.id).current; if (!editor) return; const text = editor.text(); const insert = `${text && !text.endsWith("\n") ? "\n" : ""}${query}\n`; if (editor.replaceRange) editor.replaceRange(text.length, text.length, insert); else editor.setText(text + insert); patchTab(tab.id, { sql: editor.text() }); }} />
+              <div className="console-toolbar">
+                <div className="console-context">
+                  <label className="console-database-control console-schema-control">
+                    <span>{profile.namespace}</span>
+                    <SelectField aria-label={`${profile.namespace} for ${tab.title}`} value={consoleSchema(tab.schema, tabCatalog)} disabled={busy || !tabCatalog?.schemas.length || !supportsConsoleSchema(tabSource?.dialect ?? "")} title={supportsConsoleSchema(tabSource?.dialect ?? "") ? `${profile.namespace} used for queries` : `${profile.namespace} is set by the connection`} onValueChange={schema => patchTab(tab.id, { schema, result: null, error: undefined })} placeholder={busy ? "Loading schemas…" : "No schemas available"} options={tabCatalog?.schemas.map(schema => ({ value: schema.name, label: schema.name })) ?? []} />
+                  </label>
+                  <QueryHelp dialect={tabSource?.dialect ?? ""} catalog={tabCatalog} schema={consoleSchema(tab.schema, tabCatalog)} onInsert={query => {
+                    const editor = editorHandle(tab.id).current;
+                    if (!editor) return;
+                    const text = editor.text();
+                    const insert = `${text && !text.endsWith("\n") ? "\n" : ""}${query}\n`;
+                    if (editor.replaceRange) editor.replaceRange(text.length, text.length, insert);
+                    else editor.setText(text + insert);
+                    patchTab(tab.id, { sql: editor.text() });
+                    editor.focus?.();
+                  }} />
+                </div>
+                <div className="console-actions">
+                  <span className="inline-ai-hint"><kbd>{IS_MAC ? "⌘ K" : "Ctrl K"}</kbd> to open inline AI</span>
+                  {runningTab === tab.id ? <button type="button" className="btn run-button cancel-button" disabled={cancelling} onClick={() => void cancelRunning()} title="Stop the running query"><span className="spinner" aria-hidden />{cancelling ? "Cancelling…" : <><Icon name="stop" size={13} /> Cancel</>}</button>
+                    : <button type="button" className="btn primary run-button" disabled={busy} onClick={() => void runTab(tab.id)}><Icon name="play" size={13} /> Run query <kbd>{RUN_SHORTCUT}</kbd></button>}
+                </div>
+              </div>
               <div className="panes" ref={paneHandle(tab.id)}><div className="pane editor-pane" style={{ flex: hasResults ? `${tab.split} 1 0` : "1 1 0" }}><Editor preferences={{ ...editorPreferences, fontSize: DEFAULT_EDITOR_PREFERENCES.fontSize }} initial={tab.sql} onChange={() => persistSession.current()} handle={editorHandle(tab.id)} dialect={tabSource?.dialect} catalog={tabCatalog} schema={consoleSchema(tab.schema, tabCatalog)} />{inlineTarget?.tabId === tab.id && activeId === tab.id && <InlineSqlAssistant target={inlineTarget} dialect={tabSource?.dialect ?? ""} source={tab.source} schema={consoleSchema(tab.schema, tabCatalog)} catalog={tabCatalog} error={tab.error} onClose={() => { setInlineTarget(null); editorHandle(tab.id).current?.focus?.(); }} onSettings={() => setSettingsSection("ai")} onApply={(sql, action) => {
                   const editor = editorHandle(tab.id).current;
                   if (!editor || editor.text() !== inlineTarget.fullSql) return false;
@@ -502,7 +575,7 @@ export function App() {
                   else editor.setText(inlineTarget.fullSql.slice(0, from) + sql + inlineTarget.fullSql.slice(to));
                   patchTab(tab.id, { sql: editor.text(), error: undefined }); setInlineTarget(null); return true;
                 }} />}</div>{hasResults && <><Splitter container={paneHandle(tab.id)} value={tab.split} onChange={(split) => patchTab(tab.id, { split })} /><div className="pane result-pane" style={{ flex: `${1 - tab.split} 1 0` }}><div className="result-toolbar"><div className="result-switch"><button className={tab.resultView === "table" ? "active" : ""} onClick={() => patchTab(tab.id, { resultView: "table" })}><Icon name="table" size={13} /> Results</button>{profile.documentView && <button className={tab.resultView === "json" ? "active" : ""} onClick={() => patchTab(tab.id, { resultView: "json" })}>JSON</button>}<button className={tab.resultView === "chart" ? "active" : ""} onClick={() => patchTab(tab.id, { resultView: "chart" })}><Icon name="chart" size={13} /> Chart</button></div><div className="result-actions tw:flex tw:items-center tw:gap-[10px] tw:min-w-0"><span className="result-summary" title={tab.result!.summary}>{tab.result!.summary}</span>{tab.result!.row_limit && <button type="button" className="btn ghost" disabled={busy} onClick={() => void showAllRows(tab.id)}>Run full query</button>}<button className="icon-button" aria-label="Export displayed results as CSV" onClick={() => void exportTab(tab)}><Icon name="download" size={14} /></button></div></div><div className="result-body tw:[flex:1] tw:min-h-0 tw:overflow-hidden">{tab.resultView === "json" && tab.result ? <ResultDocuments result={tab.result} /> : tab.resultView === "table" ? <ResultGrid result={tab.result} {...resultEditing(tab)} /> : <ResultChart result={tab.result} />}</div></div></>}</div>
-              {tab.error && <ErrorNotice error={tab.error} title="Query failed" context={tab.source} onRetry={() => void runTab(tab.id)} busy={busy} />}{!hasResults && <div className="results-idle"><Icon name="table" size={13} /><span>Results appear here after you run a query.</span><kbd>{RUN_SHORTCUT}</kbd></div>}
+              {tab.error && <ErrorNotice error={tab.error} title="Query failed" context={tab.source} onRetry={() => void runTab(tab.id)} busy={busy} />}{!hasResults && <div className="results-idle"><Icon name="table" size={13} /><span>Run a query to see results here.</span></div>}
             </div>}
             {tab.kind === "table" && <TableWorkspace dialect={tabSource?.dialect} tab={tab} metadata={tabCatalog?.schemas.find((item) => item.name === tab.schema)?.tables.find((item) => item.name === tab.table) ?? null} connected={liveConnections.includes(tab.source)} busy={busy} onRefresh={() => void runTab(tab.id)} onShowAll={() => void showAllRows(tab.id)} onOpenConsole={() => void openView(tab.source, "console", { sql: tab.sql, schema: tab.schema }, true)} onExport={() => void exportTab(tab)} onResultView={(resultView) => patchTab(tab.id, { resultView })} {...resultEditing(tab)} />}
             {tab.kind === "dashboard" && <SourceDashboard {...props} history={history.filter((entry) => entry.source === tab.source)} onNavigate={(kind) => void openView(tab.source, kind)} />}
@@ -516,7 +589,7 @@ export function App() {
     </div>
     {message.kind === "error" && message.text !== active?.error && <ErrorNotice error={message.text} />}
     {exportedPath && <ExportToast path={exportedPath} onClose={closeExportToast} onReveal={() => void api.revealFile(exportedPath).catch((e: unknown) => setMessage({ kind: "error", text: errorText(e) }))} />}
-    <footer className="statusbar"><span className="connection"><span className={`connection-dot${connected && sources.some((item) => item.name === connected) ? " online" : ""}`} />{connected && sources.some((item) => item.name === connected) ? connected : "No active connection"}</span><span className={`message ${message.kind}`} role="status" title={message.text || "Ready"}>{message.text || "Ready"}</span>{activity === "running" && <button type="button" className="status-cancel" disabled={cancelling} onClick={() => void cancelRunning()}><Icon name="stop" size={11} />{cancelling ? "Cancelling…" : "Cancel"}</button>}<AppUpdate /><span className="status-end">{tabs.length} tabs{catalog ? ` · ${catalog.schemas.reduce((n, item) => n + item.tables.length, 0)} objects` : ""}</span></footer>
+    <footer className="statusbar"><span className={`message ${message.kind}`} role="status" title={message.text || "Ready"}>{message.text || "Ready"}</span>{activity === "running" && <button type="button" className="status-cancel" disabled={cancelling} onClick={() => void cancelRunning()}><Icon name="stop" size={11} />{cancelling ? "Cancelling…" : "Cancel"}</button>}<AppUpdate /></footer>
     {settingsSection && <SettingsDialog initialSection={settingsSection} theme={theme} editorPreferences={editorPreferences} onSaveGeneral={(nextTheme, preferences) => {
       localStorage.setItem(EDITOR_PREFERENCES_KEY, JSON.stringify(preferences));
       localStorage.setItem("rowcraft.theme", nextTheme);

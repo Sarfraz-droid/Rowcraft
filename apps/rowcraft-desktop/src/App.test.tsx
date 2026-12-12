@@ -71,6 +71,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("workspace document interactions", () => {
+  it("opens the saved connection search from the empty workspace", async () => {
+    render(<App />);
+    const findConnection = await screen.findByRole("button", { name: "Find a connection" });
+    fireEvent.click(screen.getByRole("button", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    fireEvent.click(findConnection);
+    const search = await screen.findByRole("textbox", { name: "Find a data source" });
+    await waitFor(() => expect(document.activeElement).toBe(search));
+
+    fireEvent.change(search, { target: { value: "beta" } });
+    expect(screen.queryByRole("button", { name: /Alpha sqlite/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Beta sqlite/ })).toBeTruthy();
+  });
+
   it("reuses a browsing preview, keeps a chosen tab, and preserves console drafts", async () => {
     await start();
     fireEvent.change(screen.getByRole("textbox", { name: "SQL editor" }), { target: { value: "select keep_this_draft" } });

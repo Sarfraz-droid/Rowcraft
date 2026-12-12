@@ -14,10 +14,10 @@ import { OpenEditors } from "./OpenEditors";
 import type { WorkspaceTab } from "../workspace-tabs";
 
 export const WORKSPACE_VIEWS: { id: WorkspaceView; label: string; icon: IconName }[] = [
-  { id: "dashboard", label: "Overview", icon: "dashboard" },
   { id: "console", label: "SQL console", icon: "console" },
-  { id: "schema-map", label: "Schema map", icon: "map" },
   { id: "databases", label: "Databases", icon: "database" },
+  { id: "dashboard", label: "Overview", icon: "dashboard" },
+  { id: "schema-map", label: "Schema map", icon: "map" },
   { id: "history", label: "Query history", icon: "history" },
 ];
 const SIDEBAR_WIDTH_KEY = "rowcraft.sidebar-width";
@@ -33,6 +33,7 @@ function viewsFor(dialect: string) {
   const profile = databaseProfile(dialect);
   return WORKSPACE_VIEWS.map(view => ({...view, label: view.id === "console" ? profile.console : view.id === "schema-map" && !profile.relationships ? "Object map" : view.label}));
 }
+
 interface Props {
   tabs: WorkspaceTab[];
   activeTabId: string | null;
@@ -53,6 +54,7 @@ interface Props {
   connectedSources?: readonly string[];
   view: WorkspaceView;
   busy: boolean;
+  loadingSources?: boolean;
   onNavigate(name: string, view: WorkspaceView): void;
   onAdd(kind?: "source" | "sqlite" | "driver"): void;
   onRemove(name: string): void;
@@ -68,7 +70,7 @@ interface Props {
   onNewConsole(name: string): void;
   hidden: boolean;
 }
-export function Sidebar({ tabs, activeTabId, onSelectTab, onCloseTab, onKeepTab, onSaveAllEditors, onCloseAllEditors, onMoveSource, workspaces, workspaceId, onSwitchWorkspace, onCreateWorkspace, onRenameWorkspace, sources, selected, connected, connectedSources, view, busy, onNavigate, onAdd, onRemove, onEdit, catalog, discovering = false, onOpenTable, onOpenSchema, onRefresh, onRefreshSource, onReconnect, onNewConsole, hidden }: Props) {
+export function Sidebar({ tabs, activeTabId, onSelectTab, onCloseTab, onKeepTab, onSaveAllEditors, onCloseAllEditors, onMoveSource, workspaces, workspaceId, onSwitchWorkspace, onCreateWorkspace, onRenameWorkspace, sources, selected, connected, connectedSources, view, busy, loadingSources = false, onNavigate, onAdd, onRemove, onEdit, catalog, discovering = false, onOpenTable, onOpenSchema, onRefresh, onRefreshSource, onReconnect, onNewConsole, hidden }: Props) {
   const sidebar = useRef<HTMLElement>(null);
   const [connectionsOpen, setConnectionsOpen] = useState(true);
   const connectionsId = useId();
@@ -124,47 +126,52 @@ export function Sidebar({ tabs, activeTabId, onSelectTab, onCloseTab, onKeepTab,
     if (selected) setExpanded((before) => new Set(before).add(selected));
   }, [selected]);
   const filtered = sources.filter((s) => s.name.toLowerCase().includes(search.trim().toLowerCase()));
-  return <><ContextMenu.Root><ContextMenu.Trigger asChild><aside id="workspace-sidebar" ref={sidebar} className={`sidebar${hidden ? " sidebar-hidden" : ""}`} aria-label="Data sources" style={width === null ? undefined : { width, minWidth: MIN_WIDTH, maxWidth: "max(160px, calc(100vw - 320px))" }}>
-    <div className="sidebar-head"><WorkspaceSwitcher workspaces={workspaces} activeId={workspaceId} busy={busy} onSwitch={onSwitchWorkspace} onCreate={onCreateWorkspace} onRename={onRenameWorkspace} /><span className="source-count tw:text-muted-foreground tw:text-meta">{sources.length}</span>
-      <button className="icon-button" title="Add a data source" aria-label="Add a data source" popoverTarget="add-source-menu"><Icon name="plus" /></button>
+  return <><ContextMenu.Root><ContextMenu.Trigger asChild><aside id="workspace-sidebar" ref={sidebar} className={`sidebar${hidden ? " sidebar-hidden" : ""}`} aria-label="Data sources" style={width === null ? undefined : { width, minWidth: MIN_WIDTH, maxWidth: "max(160px, calc(100% - 320px))" }}>
+    <div className="sidebar-head"><WorkspaceSwitcher workspaces={workspaces} activeId={workspaceId} busy={busy} onSwitch={onSwitchWorkspace} onCreate={onCreateWorkspace} onRename={onRenameWorkspace} />
+      <button type="button" className="btn sidebar-add" title="Add a data source" aria-label="Add a data source" popoverTarget="add-source-menu"><Icon name="plus" size={13} /> Add</button>
       <div popover="auto" id="add-source-menu" ref={addMenu} className="dropdown-menu">
-        <div className="menu-label tw:[padding:8px_9px] tw:text-caption tw:text-muted-foreground">Add to workspace</div>
         <button onClick={() => { addMenu.current?.hidePopover(); onAdd(); }}><Icon name="database" /><span>Data source<small>Connect a database server</small></span></button>
         <button onClick={() => { addMenu.current?.hidePopover(); onAdd("sqlite"); }}><Icon name="file" /><span>SQLite file<small>Import an existing database</small></span></button>
         <button onClick={() => { addMenu.current?.hidePopover(); onAdd("driver"); }}><Icon name="settings" /><span>Custom driver<small>JDBC or a native protocol</small></span></button>
       </div>
     </div>
-    <OpenEditors onKeep={onKeepTab} tabs={tabs} activeId={activeTabId} busy={busy} onSelect={onSelectTab} onClose={onCloseTab} onNew={selected ? () => onNewConsole(selected) : undefined} onSaveAll={onSaveAllEditors} onCloseAll={onCloseAllEditors} />
     <button type="button" id="connections-toggle" className="open-editors-heading connections-heading" aria-expanded={connectionsOpen} aria-controls={connectionsId} onClick={() => setConnectionsOpen(value => !value)}>
       <Icon name={connectionsOpen ? "chevronDown" : "chevronRight"} size={13} /><span>Connections</span>
     </button>
     <div id={connectionsId} className="connections-panel" hidden={!connectionsOpen}>
-    <div className="source-search"><Icon name="search" /><input id="source-search" aria-label="Find a data source" placeholder="Find a data source…" value={search} onChange={(e) => setSearch(e.target.value)} /><kbd>⌘ K</kbd></div>
+    {sources.length > 0 && <div className="source-search"><Icon name="search" /><input id="source-search" aria-label="Find a data source" placeholder="Find a connection…" value={search} onChange={(e) => setSearch(e.target.value)} /><kbd>{navigator.userAgent.includes("Mac") ? "⌘ K" : "Ctrl K"}</kbd></div>}
     <div className="sidebar-scroll tw:[flex:1] tw:overflow-auto tw:min-h-0">
-      {!sources.length && <div className="sidebar-empty tw:[padding:0_16px] tw:text-muted-foreground tw:leading-[1.6]"><p>Your workspace is empty.</p><button className="text-button" onClick={() => onAdd()}>Add your first data source</button></div>}
-      {!!sources.length && !filtered.length && <p className="sidebar-empty tw:[padding:0_16px] tw:text-muted-foreground tw:leading-[1.6]">No matching data sources.</p>}
+      {!sources.length && !loadingSources && <p className="sidebar-empty">Your workspace is empty.</p>}
+      {!!sources.length && !filtered.length && <p className="sidebar-empty">No matching connections</p>}
       <ul className="source-list">{filtered.map((source) => {
         const active = selected === source.name;
         const open = expanded.has(source.name);
+        const online = connectedSources ? connectedSources.includes(source.name) : connected === source.name;
         return <li key={source.name} className={`source-group${active ? " current" : ""}`}>
           <ConnectionMenu name={source.name} actions={connectionActions(source)}>
             <button className="source-expand icon-button" aria-label={`${open ? "Collapse" : "Expand"} ${source.name}`} aria-expanded={open} onClick={() => toggle(source.name)}><Icon name={open ? "chevronDown" : "chevronRight"} size={13} /></button>
             <button className={`source${active ? " active" : ""}`} disabled={busy} onClick={() => onNavigate(source.name, "dashboard")} aria-current={active} title={source.name}>
               <span className={`source-emblem ${source.dialect === "sqlite" ? "sqlite" : ""}`}><Icon name="database" size={17} /></span>
               <span className="source-text"><span className="source-name">{source.name}</span><span className="source-dialect" title={source.host ?? "Local file"}>{source.dialect}</span></span>
-              <span className={`connection-dot${(connectedSources ? connectedSources.includes(source.name) : connected === source.name) ? " online" : ""}`} style={source.color ? { background: source.color } : undefined} title={(connectedSources ? connectedSources.includes(source.name) : connected === source.name) ? "Connected" : "Not connected"} />
+              <span className={`connection-dot${online ? " online" : ""}`} style={source.color ? { background: source.color } : undefined} title={online ? "Connected" : "Not connected"} />
             </button>
           </ConnectionMenu>
-          {open && <div className="source-children"><nav className="source-views" aria-label={`${source.name} views`}>{viewsFor(source.dialect).map((item) => <button key={item.id} className={`source-view-link icon-button${active && view === item.id ? " selected" : ""}`} disabled={busy && !active} aria-label={item.label} title={item.id === "databases" && active && catalog ? `${item.label} (${catalog.schemas.length})` : item.label} aria-current={active && view === item.id ? "page" : undefined} onClick={() => onNavigate(source.name, item.id)}><Icon name={item.icon} size={14} /></button>)}</nav>
-          {active && (connectedSources ? connectedSources.includes(source.name) : connected === source.name) && catalog && <Explorer key={source.name} catalog={catalog} dialect={source.dialect} sourceName={source.name} busy={busy} onRefresh={onRefresh} onOpenTable={onOpenTable} onOpenSchema={onOpenSchema} />}
+          {open && <div className="source-children">
+          <nav className="source-views" aria-label={`${source.name} views`}>
+            {viewsFor(source.dialect).map((item) => <button key={item.id} className={`source-view-link${active && view === item.id ? " selected" : ""}`} disabled={busy && !active} aria-label={item.label} title={item.id === "databases" && active && catalog ? `${item.label} (${catalog.schemas.length})` : item.label} aria-current={active && view === item.id ? "page" : undefined} onClick={() => onNavigate(source.name, item.id)}>
+              <Icon name={item.icon} size={14} /><span>{item.label}</span>
+            </button>)}
+          </nav>
+          {active && online && catalog && <Explorer key={source.name} catalog={catalog} dialect={source.dialect} sourceName={source.name} busy={busy} onRefresh={onRefresh} onOpenTable={onOpenTable} onOpenSchema={onOpenSchema} />}
           {active && (busy || discovering) && !catalog && <div className="tree-loading" aria-label="Reading database objects"><span /><span /><span /></div>}
           </div>}
         </li>;
       })}</ul>
     </div>
     </div>
+    <OpenEditors onKeep={onKeepTab} tabs={tabs} activeId={activeTabId} busy={busy} onSelect={onSelectTab} onClose={onCloseTab} onNew={selected ? () => onNewConsole(selected) : undefined} onSaveAll={onSaveAllEditors} onCloseAll={onCloseAllEditors} />
     {notice && <div className="sidebar-action-notice" role={notice.error ? "alert" : "status"}>{notice.text}<button type="button" className="icon-button" aria-label="Dismiss connection message" onClick={() => setNotice(null)}><Icon name="close" size={12} /></button></div>}
-    <div className="sidebar-resizer" role="separator" tabIndex={0} aria-label="Resize data sources sidebar" aria-orientation="vertical" aria-valuemin={MIN_WIDTH} aria-valuemax={maxWidth()} aria-valuenow={Math.round(Math.min(width ?? (sidebar.current ? sidebar.current.getBoundingClientRect().width / getAppScale() || 244 : 244), maxWidth()))} aria-valuetext={`${Math.round(Math.min(width ?? (sidebar.current ? sidebar.current.getBoundingClientRect().width / getAppScale() || 244 : 244), maxWidth()))} pixels`} title="Drag to resize · Double-click to reset" data-resizing={resizing || undefined}
+    <div className="sidebar-resizer" role="separator" tabIndex={0} aria-label="Resize data sources sidebar" aria-orientation="vertical" aria-valuemin={MIN_WIDTH} aria-valuemax={maxWidth()} aria-valuenow={Math.round(Math.min(width ?? (sidebar.current ? sidebar.current.getBoundingClientRect().width / getAppScale() || 244 : 244), maxWidth()))} aria-valuetext={`${Math.round(Math.min(width ?? (sidebar.current ? sidebar.current.getBoundingClientRect().width / getAppScale() || 244 : 244), maxWidth()))} pixels`} title="Drag to resize. Double-click to reset." data-resizing={resizing || undefined}
       onDoubleClick={resetWidth}
       onPointerDown={event => {
         if (event.button !== 0 || !sidebar.current) return;

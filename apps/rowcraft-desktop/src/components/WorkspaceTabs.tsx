@@ -52,7 +52,7 @@ export function WorkspaceTabs({ dialect, tabs, activeId, busy, onSelect, onClose
       {tab.preview && <button type="button" className="workspace-tab-close" aria-label={`Keep ${tab.title} for ${tab.source} open`} onClick={() => onKeep?.(tab.id)} disabled={busy} title="Keep tab open (double-click tab)"><Icon name="check" size={12} /></button>}
       <button type="button" className="workspace-tab-close" aria-label={`Close ${tab.title} for ${tab.source}`} onClick={() => onClose(tab.id)} disabled={busy} title="Close tab"><Icon name="close" size={11} /></button>
     </div>)}
-  </div><button type="button" ref={addButton} className="workspace-add-tab" disabled={busy} aria-label="New workspace tab" title="New tab" popoverTarget={menuId}><Icon name="plus" size={15} /></button>
+  </div><button type="button" ref={addButton} className="workspace-add-tab" disabled={busy} aria-label="New workspace tab" title="New tab" popoverTarget={menuId}><Icon name="plus" size={15} /><span>New tab</span></button>
   <div id={menuId} ref={menu} className="workspace-tab-menu" popover="auto" onToggle={event => {
     if (event.newState !== 'open' || !addButton.current || !menu.current) return;
     const anchor = addButton.current.getBoundingClientRect();
