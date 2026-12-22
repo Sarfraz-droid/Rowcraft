@@ -77,6 +77,8 @@ export interface Draft {
   single_database_mode: boolean;
   time_zone: string;
   keep_alive_secs: string;
+  /** Empty for the default limit, 0 for none. */
+  query_timeout_secs: string;
   keep_alive_query: string;
   auto_disconnect_secs: string;
   startup_script: string;
@@ -124,6 +126,8 @@ export interface SourceSummary {
   host: string | null;
   ssh_tunnel: string | null;
   color: string | null;
+  /** Seconds after which a running statement is stopped, 0 for never. */
+  query_timeout_secs?: number;
 }
 
 export interface SourceProperties {
@@ -288,6 +292,10 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 /** The error of a statement stopped with `api.cancelQuery` (rowcraft-core `Error::Cancelled`). */
 export const QUERY_CANCELLED = "Query cancelled.";
+/** Starts the error of a statement that was held back until the user confirms it (ui-model `safety`). */
+export const CONFIRMATION_REQUIRED = "Confirmation required: ";
+/** Starts the error of a statement the data source's time limit stopped (rowcraft-core `Error::TimedOut`). */
+export const QUERY_TIMED_OUT = "Query stopped after";
 
 export const api = {
   sourceProperties: (name: string) => call<SourceProperties>("source_properties", { name }),
@@ -347,7 +355,7 @@ export const api = {
     call<string>("preview_statement", { schema, table }),
   /** Saves grid edits to `schema.table` in one transaction; rows are matched by the table's key. */
   applyRowChanges: (schema: string, table: string, columns: string[], changes: RowChanges) => call<QueryOutput>("apply_row_changes", { schema, table, columns, changes }),
-  runQuery: (statement: string, schema?: string, showAll = false) => call<QueryOutput>("run_query", { statement, schema, showAll }),
+  runQuery: (statement: string, schema?: string, showAll = false, confirmed = false) => call<QueryOutput>("run_query", { statement, schema, showAll, confirmed }),
   /** Stops the running statement; resolves to whether one was running. The stopped call fails with {@link QUERY_CANCELLED}. */
   cancelQuery: () => call<boolean>("cancel_query"),
 };

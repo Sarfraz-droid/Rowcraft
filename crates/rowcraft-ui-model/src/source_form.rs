@@ -45,6 +45,8 @@ pub struct Draft {
     pub single_database_mode: bool,
     pub time_zone: String,
     pub keep_alive_secs: String,
+    /// Seconds a statement may run: empty for the default, 0 for no limit.
+    pub query_timeout_secs: String,
     pub keep_alive_query: String,
     pub auto_disconnect_secs: String,
     pub startup_script: String,
@@ -133,6 +135,7 @@ impl Default for Draft {
             single_database_mode: false,
             time_zone: String::new(),
             keep_alive_secs: String::new(),
+            query_timeout_secs: String::new(),
             keep_alive_query: String::new(),
             auto_disconnect_secs: String::new(),
             startup_script: String::new(),
@@ -247,6 +250,11 @@ impl Draft {
             session_control: config.options.session_control,
             single_database_mode: config.options.single_database_mode,
             time_zone: config.options.time_zone.clone().unwrap_or_default(),
+            query_timeout_secs: config
+                .options
+                .query_timeout_secs
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
             keep_alive_secs: config
                 .options
                 .keep_alive_secs
@@ -425,6 +433,12 @@ impl Draft {
         }
 
         let keep_alive_secs = seconds("Keep-alive interval", &self.keep_alive_secs)?;
+        let query_timeout_secs = match optional(&self.query_timeout_secs) {
+            None => None,
+            Some(t) => Some(t.parse::<u32>().map_err(|_| {
+                format!("Query time limit `{t}` must be a whole number of seconds, or 0 for none.")
+            })?),
+        };
         let auto_disconnect_secs = seconds("Auto-disconnect time", &self.auto_disconnect_secs)?;
 
         if optional(&self.cert_file).is_some() != optional(&self.key_file).is_some() {
@@ -461,6 +475,7 @@ impl Draft {
                 switch_schema: self.switch_schema,
                 time_zone: optional(&self.time_zone),
                 keep_alive_secs,
+                query_timeout_secs,
                 keep_alive_query: optional(&self.keep_alive_query),
                 auto_disconnect_secs,
                 single_database_mode: self.single_database_mode,
@@ -704,6 +719,7 @@ mod tests {
             single_database_mode: true,
             time_zone: "UTC".into(),
             keep_alive_secs: "60".into(),
+            query_timeout_secs: "0".into(),
             keep_alive_query: "select 1".into(),
             auto_disconnect_secs: "300".into(),
             startup_script: "set x = 1;".into(),
@@ -736,6 +752,7 @@ mod tests {
         assert_eq!(ds.options.isolation, Isolation::ReadCommitted);
         assert_eq!(ds.options.keep_alive_secs, Some(60));
         assert_eq!(ds.options.auto_disconnect_secs, Some(300));
+        assert_eq!(ds.options.query_timeout_secs, Some(0));
         assert_eq!(ds.options.startup_script.as_deref(), Some("set x = 1;"));
         assert!(ds.options.single_database_mode);
         assert!(!ds.introspection.auto_sync);
@@ -761,6 +778,7 @@ mod tests {
             err(Draft { auto_disconnect_secs: "soon".into(), ..filled() })
                 .contains("Auto-disconnect")
         );
+        assert!(err(Draft { query_timeout_secs: "-1".into(), ..filled() }).contains("time limit"));
         assert!(err(Draft { color: "red".into(), ..filled() }).contains("Color"));
         assert!(err(Draft { color: "#12345".into(), ..filled() }).contains("Color"));
         assert!(

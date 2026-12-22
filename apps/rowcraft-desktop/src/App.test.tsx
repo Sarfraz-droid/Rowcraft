@@ -190,6 +190,35 @@ describe("workspace document interactions", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /^Run/ }).hasAttribute("disabled")).toBe(false));
   });
 
+  it("runs a destructive statement only after it is confirmed", async () => {
+    await start();
+    const held = new Error("Confirmation required: DELETE without WHERE removes every row of the table.");
+    vi.mocked(api.runQuery).mockRejectedValueOnce(held);
+    fireEvent.change(screen.getByRole("textbox", { name: "SQL editor" }), { target: { value: "delete from people" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Run this on Alpha?" });
+    expect(within(dialog).getByText(/removes every row/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await screen.findByText("Statement not run.");
+    expect(api.runQuery).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Query failed")).toBeNull();
+
+    vi.mocked(api.runQuery).mockRejectedValueOnce(held);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Run/ }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Run anyway" }));
+    await waitFor(() => expect(api.runQuery).toHaveBeenLastCalledWith("delete from people", undefined, false, true));
+    await within(activePanel()).findByText("result: delete from people");
+  });
+
+  it("says a query was stopped by the time limit rather than failed", async () => {
+    await start();
+    vi.mocked(api.runQuery).mockRejectedValueOnce(new Error("Query stopped after 30 s to protect the database."));
+    fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
+    expect(await screen.findByText("Query stopped")).toBeTruthy();
+    expect(screen.queryByText("Query failed")).toBeNull();
+  });
+
   it("shows the default limit and reruns the original result query with Run full query", async () => {
     await start();
     vi.mocked(api.runQuery)

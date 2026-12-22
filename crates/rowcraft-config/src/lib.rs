@@ -15,8 +15,9 @@ pub use drivers::{
     CustomDriverConfig, DriverFile, DriverTarget, drivers_path, register_custom_drivers,
 };
 pub use options::{
-    AuthType, ConnectionOptions, IntrospectionLevel, IntrospectionOptions, Isolation, LoadSources,
-    Properties, SessionControl, SslFiles, SwitchSchema, TransactionMode,
+    AuthType, ConnectionOptions, DEFAULT_QUERY_TIMEOUT_SECS, IntrospectionLevel,
+    IntrospectionOptions, Isolation, LoadSources, Properties, SessionControl, SslFiles,
+    SwitchSchema, TransactionMode,
 };
 pub use scope::{Defaults, ObjectFilter, SchemaPattern};
 pub use ssh::{HostKeyPolicy, SshAuth, SshConfig, SshFile, ssh_path};
@@ -212,6 +213,24 @@ impl DataSourceConfig {
         }
     }
 
+    /// How long a statement may run before it is stopped; `None` when the limit is turned off.
+    pub fn query_time_limit(&self) -> Option<std::time::Duration> {
+        let secs = self.options.query_timeout_secs.unwrap_or(DEFAULT_QUERY_TIMEOUT_SECS);
+        (secs > 0).then(|| std::time::Duration::from_secs(secs.into()))
+    }
+
+    /// Whether this is a production database: its connection type says so or, when no type is
+    /// set, its name contains the word "prod" or "production".
+    pub fn is_production(&self) -> bool {
+        let production = |word: &str| {
+            word.eq_ignore_ascii_case("prod") || word.eq_ignore_ascii_case("production")
+        };
+        match self.connection_type.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(kind) => production(kind),
+            None => self.name.split(|c: char| !c.is_alphanumeric()).any(production),
+        }
+    }
+
     pub fn is_loopback_host(&self) -> bool {
         matches!(self.host.as_deref(), None | Some("localhost" | "127.0.0.1" | "::1"))
     }
@@ -344,6 +363,33 @@ mod tests {
     }
 
     #[test]
+    fn queries_are_limited_unless_the_source_turns_it_off() {
+        let mut ds = sample("a");
+        assert_eq!(ds.query_time_limit().unwrap().as_secs(), 30);
+        ds.options.query_timeout_secs = Some(5);
+        assert_eq!(ds.query_time_limit().unwrap().as_secs(), 5);
+        ds.options.query_timeout_secs = Some(0);
+        assert_eq!(ds.query_time_limit(), None);
+    }
+
+    #[test]
+    fn production_is_recognised_by_type_or_name() {
+        for name in ["Ambitionbox Prod", "orders-production", "PROD"] {
+            assert!(sample(name).is_production(), "{name}");
+        }
+        for name in ["Products", "dev", "reproduction"] {
+            assert!(!sample(name).is_production(), "{name}");
+        }
+        // An explicit type wins over the name.
+        let mut ds = sample("prod copy");
+        ds.connection_type = Some("staging".into());
+        assert!(!ds.is_production());
+        ds = sample("main");
+        ds.connection_type = Some("production".into());
+        assert!(ds.is_production());
+    }
+
+    #[test]
     fn load_of_missing_file_is_empty() {
         let path = std::env::temp_dir().join("rowcraft-no-such-dir/none.toml");
         assert!(DataSourceFile::load(&path).unwrap().datasources.is_empty());
@@ -391,6 +437,7 @@ mod tests {
             keep_alive_secs: Some(60),
             keep_alive_query: Some("select 1".into()),
             auto_disconnect_secs: Some(300),
+            query_timeout_secs: Some(0),
             single_database_mode: true,
             session_control: SessionControl::SeparateIntrospection,
             startup_script: Some("set search_path = a;\nset x = 1;".into()),

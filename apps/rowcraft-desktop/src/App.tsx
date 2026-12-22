@@ -5,10 +5,11 @@ import { getAppScale, DEFAULT_EDITOR_PREFERENCES, EDITOR_FONT_SIZES, EDITOR_PREF
 import { SqlAssistant } from "./components/SqlAssistant";
 import { ApiPanel } from "./components/ApiPanel";
 import { ErrorNotice } from "./components/ErrorNotice";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ExportToast } from "./components/ExportToast";
 import { SelectField } from "./components/SelectField";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type AddedSource, type Catalog, type RowChanges, type SourceSummary, QUERY_CANCELLED, api, errorText } from "./api";
+import { type AddedSource, type Catalog, type QueryOutput, type RowChanges, type SourceSummary, CONFIRMATION_REQUIRED, QUERY_CANCELLED, QUERY_TIMED_OUT, api, errorText } from "./api";
 import { AddSourceDialog } from "./components/AddSourceDialog";
 import { DatabaseBrowser } from "./components/DatabaseBrowser";
 import { SourceDashboard } from "./components/SourceDashboard";
@@ -60,6 +61,7 @@ export function App() {
   const [activity, setActivity] = useState<Activity>("idle");
   const [runningTab, setRunningTab] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [confirming, setConfirming] = useState<{ source: string; statement: string; reason: string; answer(run: boolean): void } | null>(null);
   const [message, setMessage] = useState<Message>({ kind: "none", text: "" });
   const [exportedPath, setExportedPath] = useState<string | null>(null);
   const [aiSettingsVersion, setAiSettingsVersion] = useState(0);
@@ -278,13 +280,27 @@ export function App() {
   });
   const performQuery = async (tab: WorkspaceTab, statement: string, showAll = false) => {
     setRunningTab(tab.id); setActivity("running");
-    setMessage({ kind: "info", text: `Running ${tab.title}…` });
-    const started = performance.now();
+    const limit = sources.find(item => item.name === tab.source)?.query_timeout_secs;
+    const running = () => setMessage({ kind: "info", text: `Running ${tab.title}…${limit ? ` Stops automatically after ${limit} s.` : ""}` });
+    running();
+    let started = performance.now();
     const entry = { id: crypto.randomUUID(), source: tab.source, statement, at: new Date().toISOString() };
     try {
       const dialect = sources.find((item) => item.name === tab.source)?.dialect ?? "";
       const schema = (tab.kind === "console" || tab.kind === "table") && supportsConsoleSchema(dialect) ? consoleSchema(tab.schema, catalogs[tab.source] ?? null) : "";
-      const output = showAll ? await api.runQuery(statement, schema || undefined, true) : schema ? await api.runQuery(statement, schema) : await api.runQuery(statement);
+      let output: QueryOutput;
+      try { output = showAll ? await api.runQuery(statement, schema || undefined, true) : schema ? await api.runQuery(statement, schema) : await api.runQuery(statement); }
+      catch (e) {
+        const reason = errorText(e);
+        if (!reason.startsWith(CONFIRMATION_REQUIRED)) throw e;
+        setRunningTab(null); setMessage({ kind: "info", text: "Waiting for confirmation…" });
+        const run = await new Promise<boolean>(answer => setConfirming({ source: tab.source, statement, reason: reason.slice(CONFIRMATION_REQUIRED.length), answer }));
+        setConfirming(null);
+        if (!run) { setMessage({ kind: "info", text: "Statement not run." }); return; }
+        setRunningTab(tab.id); running();
+        started = performance.now();
+        output = await api.runQuery(statement, schema || undefined, showAll, true);
+      }
       patchTab(tab.id, { result: output, resultStatement: statement, resultSchema: schema, error: undefined });
       setHistory((before) => [{ ...entry, duration_ms: Math.round(performance.now() - started), rows: output.rows.length }, ...before].slice(0, 200));
       setMessage({ kind: "info", text: output.summary });
@@ -575,7 +591,7 @@ export function App() {
                   else editor.setText(inlineTarget.fullSql.slice(0, from) + sql + inlineTarget.fullSql.slice(to));
                   patchTab(tab.id, { sql: editor.text(), error: undefined }); setInlineTarget(null); return true;
                 }} />}</div>{hasResults && <><Splitter container={paneHandle(tab.id)} value={tab.split} onChange={(split) => patchTab(tab.id, { split })} /><div className="pane result-pane" style={{ flex: `${1 - tab.split} 1 0` }}><div className="result-toolbar"><div className="result-switch"><button className={tab.resultView === "table" ? "active" : ""} onClick={() => patchTab(tab.id, { resultView: "table" })}><Icon name="table" size={13} /> Results</button>{profile.documentView && <button className={tab.resultView === "json" ? "active" : ""} onClick={() => patchTab(tab.id, { resultView: "json" })}>JSON</button>}<button className={tab.resultView === "chart" ? "active" : ""} onClick={() => patchTab(tab.id, { resultView: "chart" })}><Icon name="chart" size={13} /> Chart</button></div><div className="result-actions tw:flex tw:items-center tw:gap-[10px] tw:min-w-0"><span className="result-summary" title={tab.result!.summary}>{tab.result!.summary}</span>{tab.result!.row_limit && <button type="button" className="btn ghost" disabled={busy} onClick={() => void showAllRows(tab.id)}>Run full query</button>}<button className="icon-button" aria-label="Export displayed results as CSV" onClick={() => void exportTab(tab)}><Icon name="download" size={14} /></button></div></div><div className="result-body tw:[flex:1] tw:min-h-0 tw:overflow-hidden">{tab.resultView === "json" && tab.result ? <ResultDocuments result={tab.result} /> : tab.resultView === "table" ? <ResultGrid result={tab.result} {...resultEditing(tab)} /> : <ResultChart result={tab.result} />}</div></div></>}</div>
-              {tab.error && <ErrorNotice error={tab.error} title="Query failed" context={tab.source} onRetry={() => void runTab(tab.id)} busy={busy} />}{!hasResults && <div className="results-idle"><Icon name="table" size={13} /><span>Run a query to see results here.</span></div>}
+              {tab.error && <ErrorNotice error={tab.error} title={tab.error.startsWith(QUERY_TIMED_OUT) ? "Query stopped" : "Query failed"} context={tab.source} onRetry={() => void runTab(tab.id)} busy={busy} />}{!hasResults && <div className="results-idle"><Icon name="table" size={13} /><span>Run a query to see results here.</span></div>}
             </div>}
             {tab.kind === "table" && <TableWorkspace dialect={tabSource?.dialect} tab={tab} metadata={tabCatalog?.schemas.find((item) => item.name === tab.schema)?.tables.find((item) => item.name === tab.table) ?? null} connected={liveConnections.includes(tab.source)} busy={busy} onRefresh={() => void runTab(tab.id)} onShowAll={() => void showAllRows(tab.id)} onOpenConsole={() => void openView(tab.source, "console", { sql: tab.sql, schema: tab.schema }, true)} onExport={() => void exportTab(tab)} onResultView={(resultView) => patchTab(tab.id, { resultView })} {...resultEditing(tab)} />}
             {tab.kind === "dashboard" && <SourceDashboard {...props} history={history.filter((entry) => entry.source === tab.source)} onNavigate={(kind) => void openView(tab.source, kind)} />}
@@ -588,6 +604,7 @@ export function App() {
       {rightPanel === "api" ? <ApiPanel source={active?.source ?? selected ?? ""} getSql={() => active?.kind === "console" ? editorHandle(active.id).current?.text() ?? active.sql : ""} onClose={() => setRightPanel(null)} onShowAssistant={() => setRightPanel("ai")} onAddSource={() => setAdding("source")} /> : rightPanel === "ai" ? <SqlAssistant onShowApi={() => setRightPanel("api")} settingsVersion={aiSettingsVersion} key={active?.id ?? "empty"} sql={active?.sql ?? ""} getSql={() => active ? editorHandle(active.id).current?.text() ?? active.sql : ""} enabled={active?.kind === "console"} source={active?.source ?? selected ?? ""} onOpenConsole={() => { const name = active?.source ?? selected; if (name) void openView(name, "console"); else setAdding("source"); }} title={active?.title ?? "SQL console"} dialect={sources.find(item => item.name === active?.source)?.dialect ?? ""} schema={active ? consoleSchema(active.schema, catalogs[active.source] ?? null) : ""} catalog={active ? catalogs[active.source] ?? null : null} error={active?.error} onClose={() => setRightPanel(null)} onSettings={() => setSettingsSection("ai")} onUse={sql => { if (!active || active.kind !== "console") return; editorHandle(active.id).current?.setText(sql); patchTab(active.id, { sql, error: undefined }); }} /> : <div className="ai-assistant-rail"><button type="button" className="icon-button" aria-label="Open AI assistant sidebar" title="AI assistant" onClick={() => setRightPanel("ai")}><Icon name="ai" size={17} /></button><button type="button" className="icon-button" aria-label="Open HTTP API sidebar" title="HTTP API (curl)" onClick={() => setRightPanel("api")}><Icon name="link" size={17} /></button></div>}
     </div>
     {message.kind === "error" && message.text !== active?.error && <ErrorNotice error={message.text} />}
+    {confirming && <ConfirmDialog {...confirming} />}
     {exportedPath && <ExportToast path={exportedPath} onClose={closeExportToast} onReveal={() => void api.revealFile(exportedPath).catch((e: unknown) => setMessage({ kind: "error", text: errorText(e) }))} />}
     <footer className="statusbar"><span className={`message ${message.kind}`} role="status" title={message.text || "Ready"}>{message.text || "Ready"}</span>{activity === "running" && <button type="button" className="status-cancel" disabled={cancelling} onClick={() => void cancelRunning()}><Icon name="stop" size={11} />{cancelling ? "Cancelling…" : "Cancel"}</button>}<AppUpdate /></footer>
     {settingsSection && <SettingsDialog initialSection={settingsSection} theme={theme} editorPreferences={editorPreferences} onSaveGeneral={(nextTheme, preferences) => {

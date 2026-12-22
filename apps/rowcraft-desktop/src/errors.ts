@@ -16,6 +16,7 @@ export function errorText(error: unknown): string {
 }
 
 export function errorGuidance(message: string): string {
+  if (message.startsWith("Query stopped after")) return "Add a WHERE clause on an indexed column or a smaller LIMIT, and check the plan with EXPLAIN. Raise the limit only if this database can take a longer query.";
   if (/authentication failed|password authentication|access denied for user|invalid password|login failed/i.test(message)) return "Check the username, password, and authentication method in the data source settings, then test the connection again.";
   if (/permission denied|not authorized|insufficient privilege|access denied/i.test(message)) return "Check that your database user has permission for this operation. Ask a database administrator for the required access.";
   if (/connection refused|econnrefused/i.test(message)) return "Check the host and port, confirm the database server is running, and verify any SSH tunnel or VPN before reconnecting.";

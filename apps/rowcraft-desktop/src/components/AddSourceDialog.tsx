@@ -370,6 +370,8 @@ export function AddSourceDialog({ onClose, onAdded, initialDriver, initialMode =
         onChange={(v) => set("single_database_mode", v)}
       />
       {text("time_zone", "Time zone", "e.g. UTC")}
+      {text("query_timeout_secs", "Query time limit (sec.)", "30 (default)")}
+      <Note>Queries that run longer are stopped on the server too, so they cannot slow the database down. Enter 0 for no limit.</Note>
       {text("keep_alive_secs", "Run keep-alive query each (sec.)", "seconds")}
       {text("keep_alive_query", "Keep-alive query", "select 1")}
       {text("auto_disconnect_secs", "Auto-disconnect after (sec.)", "seconds")}

@@ -65,6 +65,9 @@ pub enum SessionControl {
     SeparateIntrospection,
 }
 
+/// How long a statement may run on a data source that does not set its own limit.
+pub const DEFAULT_QUERY_TIMEOUT_SECS: u32 = 30;
+
 /// Options tab, "Connection" section.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -78,6 +81,10 @@ pub struct ConnectionOptions {
     pub keep_alive_query: Option<String>,
     /// "Auto-disconnect after N sec."
     pub auto_disconnect_secs: Option<u32>,
+    /// Seconds a statement may run before it is stopped. Unset means
+    /// [`DEFAULT_QUERY_TIMEOUT_SECS`]; 0 turns the limit off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query_timeout_secs: Option<u32>,
     /// "Single database mode"
     pub single_database_mode: bool,
     pub session_control: SessionControl,

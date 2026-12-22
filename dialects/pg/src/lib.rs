@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use futures_util::{StreamExt, pin_mut};
 use rowcraft_config::{DataSourceConfig, SslMode};
 use rowcraft_dialect::{
-    CancelHandle, Capabilities, Connection, Dialect, DialectFamily, DialectId, Error, IntrospectScope, Result,
-    ResultSet, Value,
+    CancelHandle, Capabilities, Connection, Dialect, DialectFamily, DialectId, Error,
+    IntrospectScope, Result, ResultSet, Value,
 };
 use rowcraft_model::Catalog;
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage};

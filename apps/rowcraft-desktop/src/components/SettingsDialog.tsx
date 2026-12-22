@@ -54,7 +54,7 @@ export function SettingsDialog({ onClose, initialSection, theme, editorPreferenc
     const timer = setInterval(() => void refresh(), 8000);
     return () => { active = false; clearTimeout(initial); clearInterval(timer); };
   }, [section, settings?.base_url, busy]);
-  const draft = settings && { base_url: settings.base_url, model: settings.model, fallback_models: fallbacks.split("\n").map(value => value.trim()).filter(Boolean) };
+  const draft = settings && { base_url: settings.base_url, model: settings.model, fallback_models: fallbacks.split("\n").map(value => value.trim()).filter(Boolean), auto_start: settings.auto_start ?? true };
   async function operation(label: string, work: () => Promise<void>) {
     setBusy(label); setError(""); setMessage("");
     try { await work(); } catch (error) { setError(errorText(error)); } finally { setBusy(null); }
@@ -104,12 +104,13 @@ export function SettingsDialog({ onClose, initialSection, theme, editorPreferenc
               setMessage(`AI is ready · using ${saved.model}.`);
             })}>Set up automatically</button></div>
             <Note>To use your own accounts, connect providers or sign in with OAuth in the provider dashboard. A routing combo lets 9router switch providers when a route becomes unavailable.</Note>
-            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-[8px]"><span className="tw:text-muted-foreground tw:text-label">{checking ? "Checking gateway…" : router?.running ? router.managed ? `Running · v${router.version}` : "Running · existing gateway" : router?.installed ? `Installed · v${router.version}` : "Not running"}</span>
+            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-[8px]"><span className="tw:text-muted-foreground tw:text-label">{router?.starting ? "Starting…" : checking ? "Checking gateway…" : router?.running ? router.managed ? `Running · v${router.version}` : "Running · existing gateway" : router?.installed ? `Installed · v${router.version}` : "Not running"}</span>
               <button type="button" className="btn" disabled={!!busy || checking || router?.running} onClick={() => void operation("Installing and starting 9router…", async () => { setRouter(await api.startAiRouter(settings.base_url)); setMessage("9router is ready. Open provider setup to connect your accounts."); })}>Start 9router</button>
               <button type="button" className="btn" disabled={!!busy || checking || !router?.running || (!router.managed && (!router.pid || router.base_url !== settings.base_url.trim().replace(/\/+$/, "")))} onClick={() => void operation("Stopping 9router…", async () => { setRouter(await api.stopAiRouter(settings.base_url)); setMessage("9router stopped."); })}>Stop</button><button type="button" className="icon-button" aria-label="Refresh router status" disabled={!!busy || checking} onClick={() => void operation("Checking gateway…", async () => { setRouter(await api.aiRouterStatus(settings.base_url)); })}><Icon name="refresh" size={13} /></button>
               <button type="button" className="btn" disabled={!!busy} onClick={() => void operation("Opening provider setup…", async () => { await api.openAiDashboard(settings); })}>Provider & OAuth setup <Icon name="link" size={12} /></button>
             </div>
             <Note>{router?.running && !router.managed ? router.pid ? "Stop closes this local 9router, even when it was started outside this app." : "Using an existing gateway. Stop is available for a local 9router process." : "The first start installs 9router locally and requires Node.js 22+ with npm. The app stops its router when you quit."}</Note>
+            <Check label="Start 9router when Rowcraft opens" checked={settings.auto_start ?? true} onChange={auto_start => setSettings({ ...settings, auto_start })} />
           </section>
           <TextField label="Gateway URL" value={settings.base_url} onChange={base_url => { setSettings({ ...settings, base_url }); setModels([]); }} placeholder="http://127.0.0.1:20128/v1" />
           <Field label="Gateway API key"><input className="input" type="password" autoComplete="new-password" value={key} onChange={event => setKey(event.target.value)} placeholder={settings.has_api_key ? "Saved in Keychain; enter a new key to replace" : "Not needed for the local router"} /></Field>

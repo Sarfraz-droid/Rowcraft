@@ -41,6 +41,8 @@ pub struct SourceSummary {
     pub ssh_tunnel: Option<String>,
     /// The data source's color (`#rrggbb`), if it has one.
     pub color: Option<String>,
+    /// Seconds after which a running statement is stopped, 0 for never.
+    pub query_timeout_secs: u64,
 }
 
 impl From<&DataSourceConfig> for SourceSummary {
@@ -51,6 +53,7 @@ impl From<&DataSourceConfig> for SourceSummary {
             host: c.host.clone(),
             ssh_tunnel: c.ssh_tunnel.clone(),
             color: c.color.clone(),
+            query_timeout_secs: c.query_time_limit().map_or(0, |limit| limit.as_secs()),
         }
     }
 }
@@ -800,6 +803,13 @@ impl Workbench {
         let cfg = self.ai_source(name)?;
         tokio::time::timeout(std::time::Duration::from_secs(15), async {
             let mut connection = self.engine.connect(&cfg).await.map_err(|e| e.to_string())?;
+            // Giving up below only closes the connection; this makes the server stop as well.
+            if let Some(limit) = rowcraft_core::server_limit_statement(
+                &cfg.dialect,
+                std::time::Duration::from_secs(15),
+            ) {
+                let _ = connection.query(&limit).await;
+            }
             let dialect = self.engine.registry().get(&cfg.dialect).map_err(|e| e.to_string())?;
             let scope = IntrospectScope {
                 schemas: schema.filter(|s| !s.is_empty()).map(|s| vec![s.to_owned()]),
@@ -870,7 +880,10 @@ impl Workbench {
                         .map_err(|e| e.to_string())?;
                 }
             }
-            let result = connection.query_limited(&statement, 25).await;
+            // Limit in SQL as well, so the server does not read rows that are thrown away here.
+            let bounded = crate::query_preview::limited_sql(&statement, &cfg.dialect, 25);
+            let statement = bounded.as_deref().unwrap_or(&statement);
+            let result = connection.query_limited(statement, 25).await;
             if cfg.dialect != "sqlite" {
                 let _ = connection.query("ROLLBACK").await;
             }
@@ -906,6 +919,34 @@ impl Workbench {
         schema: Option<&str>,
     ) -> Result<QueryOutput, String> {
         self.run_with_limit(statement, schema, false).await
+    }
+
+    /// What the console runs: like [`Workbench::run_with_limit`], except that a statement which
+    /// could do lasting damage is refused with [`crate::safety::CONFIRMATION_REQUIRED`] and the
+    /// reason until it is sent again with `confirmed`.
+    pub async fn run_guarded(
+        &self,
+        statement: &str,
+        schema: Option<&str>,
+        show_all: bool,
+        confirmed: bool,
+    ) -> Result<QueryOutput, String> {
+        if !confirmed {
+            let reason = {
+                let state = self.state();
+                let name = state.session.as_ref().map(|session| session.name());
+                state.sources.iter().find(|source| Some(source.name.as_str()) == name).and_then(
+                    |source| {
+                        let production = source.is_production().then_some(source.name.as_str());
+                        crate::safety::confirmation(statement, &source.dialect, production)
+                    },
+                )
+            };
+            if let Some(reason) = reason {
+                return Err(format!("{}{reason}", crate::safety::CONFIRMATION_REQUIRED));
+            }
+        }
+        self.run_with_limit(statement, schema, show_all).await
     }
 
     pub async fn run_with_limit(
@@ -1642,6 +1683,40 @@ mod tests {
         let explicit = f.bench.run(&format!("{sql} LIMIT 5")).await.unwrap();
         assert_eq!(explicit.rows.len(), 5);
         assert_eq!(explicit.row_limit, None);
+    }
+
+    #[tokio::test]
+    async fn destructive_statements_wait_for_confirmation() {
+        let f = Fixture::new("confirmation");
+        f.bench.add_source(&f.sqlite_draft("Shop Prod")).unwrap();
+        f.bench.connect("Shop Prod").await.unwrap();
+        f.bench.run("create table people(id integer)").await.unwrap();
+        f.bench.run("insert into people values (1), (2)").await.unwrap();
+        let count = || async { f.bench.run("select * from people").await.unwrap().rows.len() };
+
+        let run = |sql, confirmed| f.bench.run_guarded(sql, None, false, confirmed);
+        let error = run("delete from people", false).await.unwrap_err();
+        assert!(error.starts_with(crate::safety::CONFIRMATION_REQUIRED), "{error}");
+        assert!(error.contains("without WHERE") && error.contains("Shop Prod"), "{error}");
+        assert_eq!(count().await, 2);
+        assert_eq!(run("select * from people", false).await.unwrap().rows.len(), 2);
+        run("delete from people", true).await.unwrap();
+        assert_eq!(count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn the_time_limit_stops_a_runaway_query_and_the_session_stays_usable() {
+        let f = Fixture::new("time-limit");
+        let draft = Draft { query_timeout_secs: "1".into(), ..f.sqlite_draft("local") };
+        assert_eq!(f.bench.add_source(&draft).unwrap().sources[0].query_timeout_secs, 1);
+        f.bench.connect("local").await.unwrap();
+        f.bench.run("create temp table marker(x)").await.unwrap();
+        let endless = "with recursive n(x) as (select 1 union all select x + 1 from n) \
+                       select count(*) from n";
+        let error = f.bench.run(endless).await.unwrap_err();
+        assert!(error.starts_with("Query stopped after 1 s"), "{error}");
+        // Same connection as before: its temporary table is still there.
+        f.bench.run("select * from marker").await.unwrap();
     }
 
     #[tokio::test]

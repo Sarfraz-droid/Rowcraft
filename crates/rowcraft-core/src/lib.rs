@@ -26,6 +26,13 @@ pub enum Error {
     Ssh(#[from] rowcraft_ssh::Error),
     #[error("Query cancelled.")]
     Cancelled,
+    /// The data source's query time limit stopped the statement.
+    #[error(
+        "Query stopped after {0} s to protect the database: it reached this data source's query \
+         time limit. Narrow the query, or change \"Query time limit\" in the connection's Options \
+         (0 turns it off)."
+    )]
+    TimedOut(u64),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -212,6 +219,8 @@ impl Engine {
             next_run: AtomicU64::new(0),
             running: AtomicU64::new(0),
             cancel_requested: AtomicU64::new(0),
+            timed_out: AtomicU64::new(0),
+            server_limit: AtomicU64::new(0),
             abandon: watch::Sender::new(0),
         }))
     }
@@ -266,6 +275,34 @@ impl Connection for Abandoned {
 /// session gives up on it and drops its connection.
 const CANCEL_GRACE: Duration = Duration::from_secs(3);
 
+/// How much later than the session's own time limit the server's limit fires. It is the backstop
+/// for when this process cannot cancel (it crashed, the network dropped), so ours goes first.
+const SERVER_LIMIT_MARGIN: Duration = Duration::from_secs(5);
+
+/// Reading the catalog of a large database legitimately takes longer than a query should, so it
+/// gets at least this long on a data source that limits queries.
+const INTROSPECT_LIMIT: Duration = Duration::from_secs(120);
+
+/// The statement that makes the server itself stop anything on this connection running longer
+/// than `limit` (`Duration::ZERO` removes the limit). `None` for databases without such a setting.
+/// MySQL applies it to SELECT only.
+pub fn server_limit_statement(dialect: &str, limit: Duration) -> Option<String> {
+    match dialect {
+        "mysql" => Some(format!("SET SESSION max_execution_time = {}", limit.as_millis())),
+        "mariadb" => Some(format!("SET SESSION max_statement_time = {}", limit.as_secs())),
+        "pg" | "cockroach" | "redshift" | "greenplum" => {
+            Some(format!("SET statement_timeout = {}", limit.as_millis()))
+        }
+        _ => None,
+    }
+}
+
+/// Asks the server to cancel, giving up when it does not answer: opening the second connection
+/// can hang on exactly the overloaded server a cancel is meant to relieve.
+async fn ask_to_cancel(handle: &dyn CancelHandle) -> bool {
+    matches!(tokio::time::timeout(CANCEL_GRACE, handle.cancel()).await, Ok(Ok(())))
+}
+
 /// Marks a statement as running for as long as it holds the connection.
 struct Running<'s>(&'s AtomicU64);
 
@@ -291,6 +328,10 @@ pub struct Session {
     running: AtomicU64,
     /// Id of the statement the user last cancelled.
     cancel_requested: AtomicU64,
+    /// Id of the statement the time limit last stopped.
+    timed_out: AtomicU64,
+    /// Milliseconds of the limit set on the server for the current connection, 0 for none.
+    server_limit: AtomicU64,
     /// Id of a statement to abandon without waiting for the server.
     abandon: watch::Sender<u64>,
 }
@@ -312,8 +353,13 @@ impl Session {
     pub async fn query(&self, statement: &str, max_rows: usize) -> Result<ResultSet> {
         let mut conn = self.conn.lock().await;
         let (run, _running) = self.start();
-        let outcome = self.until_abandoned(run, conn.query_limited(statement, max_rows)).await;
-        self.finish(&mut conn, run, outcome)
+        let limit = self.cfg.query_time_limit();
+        let work = async {
+            self.limit_server(conn.as_mut(), limit).await;
+            conn.query_limited(statement, max_rows).await
+        };
+        let outcome = self.until_stopped(run, limit, work).await;
+        self.finish(&mut conn, run, limit, outcome)
     }
 
     /// Keeps session setup and execution under the same connection lock.
@@ -325,20 +371,27 @@ impl Session {
     ) -> Result<ResultSet> {
         let mut conn = self.conn.lock().await;
         let (run, _running) = self.start();
+        let limit = self.cfg.query_time_limit();
         let work = async {
+            self.limit_server(conn.as_mut(), limit).await;
             conn.query(setup).await?;
             conn.query_limited(statement, max_rows).await
         };
-        let outcome = self.until_abandoned(run, work).await;
-        self.finish(&mut conn, run, outcome)
+        let outcome = self.until_stopped(run, limit, work).await;
+        self.finish(&mut conn, run, limit, outcome)
     }
 
     /// Reads the catalog and applies the data source's schema pattern and object filter.
     pub async fn introspect(&self, scope: &IntrospectScope) -> Result<Catalog> {
         let mut conn = self.conn.lock().await;
         let (run, _running) = self.start();
-        let outcome = self.until_abandoned(run, self.dialect.introspect(conn.as_mut(), scope)).await;
-        Ok(self.scope.apply(self.finish(&mut conn, run, outcome)?))
+        let limit = self.cfg.query_time_limit().map(|limit| limit.max(INTROSPECT_LIMIT));
+        let work = async {
+            self.limit_server(conn.as_mut(), limit).await;
+            self.dialect.introspect(conn.as_mut(), scope).await
+        };
+        let outcome = self.until_stopped(run, limit, work).await;
+        Ok(self.scope.apply(self.finish(&mut conn, run, limit, outcome)?))
     }
 
     /// Replaces the connection with a fresh one (tunnels and startup script included), e.g. after
@@ -348,6 +401,7 @@ impl Session {
         let mut conn = self.conn.lock().await;
         *self.canceller.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             fresh.cancel_handle();
+        self.server_limit.store(0, Ordering::SeqCst);
         *conn = fresh;
         Ok(())
     }
@@ -366,7 +420,7 @@ impl Session {
         let handle =
             self.canceller.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if let Some(handle) = handle {
-            if handle.cancel().await.is_ok() {
+            if ask_to_cancel(handle.as_ref()).await {
                 let deadline = tokio::time::Instant::now() + CANCEL_GRACE;
                 while self.running.load(Ordering::SeqCst) == run
                     && tokio::time::Instant::now() < deadline
@@ -392,16 +446,57 @@ impl Session {
         (run, Running(&self.running))
     }
 
-    /// Runs `work` unless [`Session::cancel`] abandons statement `run` first (`None`).
-    async fn until_abandoned<T>(
+    /// Sets the server's own statement limit for this connection when it is not `limit` already.
+    async fn limit_server(&self, conn: &mut dyn Connection, limit: Option<Duration>) {
+        let limit = limit.map_or(Duration::ZERO, |limit| limit + SERVER_LIMIT_MARGIN);
+        let millis = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+        if self.server_limit.load(Ordering::SeqCst) == millis {
+            return;
+        }
+        if let Some(statement) = server_limit_statement(self.dialect.id().0, limit) {
+            // An older server may not know the setting. The session's own limit still applies,
+            // and a lost connection shows up in the statement that follows.
+            let _ = conn.query(&statement).await;
+        }
+        self.server_limit.store(millis, Ordering::SeqCst);
+    }
+
+    /// Runs `work` until it finishes, [`Session::cancel`] abandons statement `run`, or `limit`
+    /// passes. At the limit the server is asked to stop the statement, which keeps the connection;
+    /// if it is still running [`CANCEL_GRACE`] later it is abandoned (`None`).
+    async fn until_stopped<T>(
         &self,
         run: u64,
+        limit: Option<Duration>,
         work: impl std::future::Future<Output = rowcraft_dialect::Result<T>>,
     ) -> Option<rowcraft_dialect::Result<T>> {
         let mut abandon = self.abandon.subscribe();
+        tokio::pin!(work);
+        let deadline = async {
+            match limit {
+                Some(limit) => tokio::time::sleep(limit).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
-            outcome = work => Some(outcome),
+            outcome = &mut work => return Some(outcome),
+            _ = abandon.wait_for(|id| *id == run) => return None,
+            () = deadline => {}
+        }
+        self.timed_out.store(run, Ordering::SeqCst);
+        let handle =
+            self.canceller.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let stop = async {
+            if let Some(handle) = handle {
+                if ask_to_cancel(handle.as_ref()).await {
+                    tokio::time::sleep(CANCEL_GRACE).await;
+                }
+            }
+        };
+        tokio::select! {
+            outcome = &mut work => Some(outcome),
             _ = abandon.wait_for(|id| *id == run) => None,
+            () = stop => None,
         }
     }
 
@@ -411,19 +506,25 @@ impl Session {
         &self,
         conn: &mut Box<dyn Connection>,
         run: u64,
+        limit: Option<Duration>,
         outcome: Option<rowcraft_dialect::Result<T>>,
     ) -> Result<T> {
         let cancelled = self.cancel_requested.load(Ordering::SeqCst) == run;
+        let timed_out = self.timed_out.load(Ordering::SeqCst) == run;
+        let stopped = || match limit {
+            Some(limit) if timed_out && !cancelled => Error::TimedOut(limit.as_secs()),
+            _ => Error::Cancelled,
+        };
         match outcome {
             Some(Ok(value)) => Ok(value),
             // The server's own wording ("canceling statement due to user request", "Query
             // execution was interrupted") is replaced with one message for every database.
-            Some(Err(_)) if cancelled => Err(Error::Cancelled),
+            Some(Err(_)) if cancelled || timed_out => Err(stopped()),
             Some(Err(e)) => Err(e.into()),
             None => {
                 *conn = Box::new(Abandoned);
                 *self.canceller.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                Err(Error::Cancelled)
+                Err(stopped())
             }
         }
     }
@@ -440,7 +541,9 @@ impl Session {
     ) -> Result<u64> {
         let mut conn = self.conn.lock().await;
         let (run, _running) = self.start();
+        let limit = self.cfg.query_time_limit();
         let work = async {
+            self.limit_server(conn.as_mut(), limit).await;
             if let Some([begin, ..]) = tx {
                 conn.query(begin).await?;
             }
@@ -477,8 +580,8 @@ impl Session {
             Ok(affected)
         };
         // An abandoned transaction is rolled back by the server when its connection closes.
-        let outcome = self.until_abandoned(run, work).await;
-        self.finish(&mut conn, run, outcome)
+        let outcome = self.until_stopped(run, limit, work).await;
+        self.finish(&mut conn, run, limit, outcome)
     }
 }
 
@@ -848,7 +951,9 @@ mod tests {
         let statements = vec!["a".to_owned(), "hang".to_owned(), "b".to_owned()];
         let running = session.clone();
         let task = tokio::spawn(async move {
-            running.execute_all(Some(["BEGIN", "COMMIT", "ROLLBACK"]), &statements, |_, _| Ok(())).await
+            running
+                .execute_all(Some(["BEGIN", "COMMIT", "ROLLBACK"]), &statements, |_, _| Ok(()))
+                .await
         });
         while !log.statements().contains(&"hang".to_owned()) {
             tokio::task::yield_now().await;
@@ -856,6 +961,69 @@ mod tests {
         assert!(session.cancel().await);
         assert!(matches!(task.await.unwrap(), Err(Error::Cancelled)));
         assert_eq!(log.statements(), ["BEGIN", "a", "hang", "ROLLBACK"]);
+    }
+
+    fn limited(secs: u32) -> DataSourceConfig {
+        let mut cfg = cfg("fake");
+        cfg.options.query_timeout_secs = Some(secs);
+        cfg
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_statement_past_the_time_limit_is_stopped_on_the_server() {
+        let (engine, log) = engine_with_log();
+        log.cancellable.store(true, Ordering::SeqCst);
+        let session = engine.open_session(&limited(7)).await.unwrap();
+        let started = tokio::time::Instant::now();
+        let error = session.query("hang", 10).await.unwrap_err();
+        assert!(matches!(error, Error::TimedOut(7)), "{error}");
+        assert_eq!(started.elapsed().as_secs(), 7);
+        // Never mistaken for a dropped connection, which callers answer by running it again.
+        assert!(!is_connection_lost(&error));
+        assert_eq!(session.query("select 1", 10).await.unwrap().rows.len(), 5);
+        assert_eq!(log.connects.lock().unwrap().len(), 1, "the connection was kept");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_default_limit_abandons_a_statement_the_server_cannot_cancel() {
+        let (engine, _) = engine_with_log();
+        let session = engine.open_session(&cfg("fake")).await.unwrap();
+        assert!(matches!(session.query("hang", 10).await, Err(Error::TimedOut(30))));
+        assert!(!session.is_running());
+        assert!(is_connection_lost(&session.query("select 1", 10).await.unwrap_err()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_transaction_past_the_time_limit_is_rolled_back() {
+        let (engine, log) = engine_with_log();
+        log.cancellable.store(true, Ordering::SeqCst);
+        let session = engine.open_session(&limited(2)).await.unwrap();
+        let statements = ["a".to_owned(), "hang".to_owned(), "b".to_owned()];
+        let tx = Some(["BEGIN", "COMMIT", "ROLLBACK"]);
+        let outcome = session.execute_all(tx, &statements, |_, _| Ok(())).await;
+        assert!(matches!(outcome, Err(Error::TimedOut(2))));
+        assert_eq!(log.statements(), ["BEGIN", "a", "hang", "ROLLBACK"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_limit_of_zero_lets_statements_run() {
+        let (engine, _) = engine_with_log();
+        let session = engine.open_session(&limited(0)).await.unwrap();
+        let task = hang(&session).await;
+        tokio::time::sleep(Duration::from_secs(86_400)).await;
+        assert!(session.is_running());
+        session.cancel().await;
+        assert!(matches!(task.await.unwrap(), Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn server_limits_use_each_databases_setting_and_unit() {
+        let limit = Duration::from_secs(35);
+        let sql = |dialect| server_limit_statement(dialect, limit);
+        assert_eq!(sql("mysql").unwrap(), "SET SESSION max_execution_time = 35000");
+        assert_eq!(sql("mariadb").unwrap(), "SET SESSION max_statement_time = 35");
+        assert_eq!(sql("pg").unwrap(), "SET statement_timeout = 35000");
+        assert_eq!(sql("sqlite"), None);
     }
 
     #[test]

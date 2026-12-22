@@ -71,7 +71,8 @@ The desktop and command-line app share a Rust engine, so saved connections and d
 - **Persistent sessions:** switch between tabs without reconnecting or rerunning existing results. Consoles for the same source share its backend session and transaction state.
 - **Connection management:** saved sources, connection testing, schema filters, custom drivers, and SSH tunnels.
 - **SQLite file import:** open a local database or import a validated copy through the desktop UI.
-- **Optional AI assistance:** query help through a configurable gateway, with optional local 9router integration.
+- **Query safeguards:** slow queries are stopped on the server after a time limit, and destructive statements ask first.
+- **Optional AI assistance:** a read-only Ask mode and a Write mode through a configurable gateway, with optional local 9router integration.
 - **Headless CLI:** run queries, export results, inspect catalogs, and manage sources without starting the desktop app.
 
 The desktop uses the system webview. Database operations run in Rust, and production frontend assets are embedded in the application.
@@ -294,9 +295,20 @@ TLS is enabled by default for non-loopback SQL connections through the default c
 
 SSH tunnels support password, key-pair, and agent authentication through Rust, without requiring an external `ssh` command. Unknown hosts are refused by default; `accept-new` can explicitly trust new hosts, while changed host keys remain rejected.
 
+### Query safeguards
+
+- **Time limit.** A statement that runs longer than 30 seconds is cancelled on the server (`KILL QUERY` on MySQL and MariaDB, a cancel request on PostgreSQL). Change it per connection under **Options → Query time limit**; 0 turns it off. Reading the database catalog gets at least two minutes.
+- **Server-side backstop.** MySQL, MariaDB, and PostgreSQL-family sessions also carry the server's own statement limit, five seconds longer, in case the app crashes or loses its network. MySQL applies its setting to `SELECT` only.
+- **Confirmation.** The desktop console asks before `DROP`, `TRUNCATE`, and `UPDATE` or `DELETE` without `WHERE`. On a production connection it asks before every change. This covers SQL consoles, not MongoDB, Redis, Cypher, or GraphQL.
+- **Closing the app** cancels a statement that is still running.
+
+These guard against mistakes. To rule changes out, mark the connection read-only or use a read-only database user.
+
 ### Optional AI setup
 
-Open **Settings → AI** to configure a gateway and model. The optional local 9router setup requires Node.js 22+ with npm and internet access on first start. The app can also connect to an existing compatible gateway.
+Open **Settings → AI** to configure a gateway and model. The optional local 9router setup requires Node.js 22+ with npm and internet access on first start. The app can also connect to an existing compatible gateway. Once installed, 9router starts with the app (turn this off in **Settings → AI**), and the assistant shows whether it is running.
+
+The assistant has two modes. **Ask** answers questions using read-only lookups and never offers to change the editor. **Write** drafts queries you can insert.
 
 AI requests can include conversation content, schema metadata, and sampled results when database tools are used. Choose a provider and data-access policy suitable for your database. Automatic query execution is restricted to supported read-only SQL backends; a supported console language does not automatically enable AI execution for that connector.
 

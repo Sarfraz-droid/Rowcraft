@@ -8,6 +8,14 @@ import { runSqlAssistance, type ToolTrace } from "../ai-harness";
 import { SelectField } from "./SelectField";
 import { Check, Note } from "./form";
 import { Icon } from "./Icon";
+import { RouterBadge, useRouterStatus } from "./RouterStatus";
+
+/** Ask answers questions and never touches the editor; Write drafts SQL to insert. */
+type Mode = "ask" | "write";
+const MODE_KEY = "rowcraft.ai.mode";
+function loadMode(): Mode {
+  try { return localStorage.getItem(MODE_KEY) === "ask" ? "ask" : "write"; } catch { return "write"; }
+}
 
 export function SqlAssistant({ onShowApi, sql, getSql, source = "", title = "SQL console", dialect, schema, catalog, error, enabled = true, settingsVersion = 0, onClose, onSettings, onUse, onOpenConsole }: {
   sql: string; getSql?(): string; source?: string; title?: string; dialect: string; schema: string; catalog: Catalog | null; error?: string; enabled?: boolean; settingsVersion?: number;
@@ -17,7 +25,9 @@ export function SqlAssistant({ onShowApi, sql, getSql, source = "", title = "SQL
   const [prompt, setPrompt] = useState("");
   const [includeSchema, setIncludeSchema] = useState(false);
   const [allowTools, setAllowTools] = useState(true);
-  const [turns, setTurns] = useState<{ prompt: string; reply: AiReply }[]>([]);
+  const [turns, setTurns] = useState<{ prompt: string; reply: AiReply; mode: Mode }[]>([]);
+  const [mode, setMode] = useState<Mode>(loadMode);
+  const { router, local, refresh: refreshRouter, start: startRouter } = useRouterStatus(settingsVersion);
   const [pending, setPending] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,6 +68,20 @@ export function SqlAssistant({ onShowApi, sql, getSql, source = "", title = "SQL
     }).catch(error => { if (active) { setFailure(errorText(error)); setConfigured(false); } }).finally(() => { if (active) { setModelsLoading(false); setSettingUp(false); } });
     return () => { active = false; request.current?.abort(); };
   }, [settingsVersion]);
+  // The model list fails while the router is down; read it again once the router answers.
+  const routerRunning = !!router?.running;
+  useEffect(() => {
+    if (!routerRunning || !modelsError) return;
+    let active = true;
+    api.aiSettings().then(settings => api.aiModels(settings, null))
+      .then(available => { if (active) { setModels(available); setModelsError(""); } })
+      .catch(() => { /* The next status change or a reopened panel tries again. */ });
+    return () => { active = false; };
+  }, [routerRunning, modelsError]);
+  function chooseMode(next: Mode) {
+    setMode(next); input.current?.focus();
+    try { localStorage.setItem(MODE_KEY, next); } catch { /* Optional storage. */ }
+  }
   useEffect(() => { scroll.current?.scrollTo?.({ top: scroll.current.scrollHeight, behavior: "smooth" }); }, [turns, pending, traces, busy, failure]);
   const canAsk = enabled && configured !== null && !!route && !busy && !!prompt.trim();
   const modelOptions = [...new Set([route, ...models.map(model => model.id)].filter(Boolean))].map(id => ({ value: id, label: models.find(model => model.id === id)?.owned_by === "combo" ? `${id} · routing combo` : id }));
@@ -77,9 +101,9 @@ export function SqlAssistant({ onShowApi, sql, getSql, source = "", title = "SQL
     const controller = new AbortController(); request.current = controller;
     const submitted = prompt.trim();
     setBusy(true); setFailure(""); setPending(submitted); setCopied(null); setTraces([]);
-    try { const result = await runSqlAssistance({ action: "chat", model: route, prompt: submitted, history: turns.flatMap(turn => [{ role: "user" as const, content: turn.prompt }, { role: "assistant" as const, content: turn.reply.content }]), sql: getSql?.() ?? sql, source, dialect, schema, catalog, includeSchema, allowTools: allowTools && !!source, error }, setTraces, controller.signal); if (!controller.signal.aborted) { setTurns(previous => [...previous, { prompt: submitted, reply: result }]); setPrompt(""); } }
+    try { const result = await runSqlAssistance({ action: mode === "ask" ? "ask" : "chat", model: route, prompt: submitted, history: turns.flatMap(turn => [{ role: "user" as const, content: turn.prompt }, { role: "assistant" as const, content: turn.reply.content }]), sql: getSql?.() ?? sql, source, dialect, schema, catalog, includeSchema, allowTools: allowTools && !!source, error }, setTraces, controller.signal); if (!controller.signal.aborted) { setTurns(previous => [...previous, { prompt: submitted, reply: result, mode }]); setPrompt(""); } }
     catch (error) { if (!controller.signal.aborted) setFailure(errorText(error)); }
-    finally { if (!controller.signal.aborted) { setBusy(false); setPending(""); } }
+    finally { if (!controller.signal.aborted) { setBusy(false); setPending(""); } void refreshRouter(); }
   }
   return <aside className="ai-assistant-sidebar" aria-label="AI assistant">
     <header className="ai-assistant-header"><h2><Icon name="ai" size={14} />AI assistant</h2><div className="tw:flex tw:items-center">{turns.length > 0 && <button type="button" className="icon-button" aria-label="New conversation" title="New conversation" disabled={busy} onClick={() => { setTurns([]); setTraces([]); setFailure(""); setPrompt(""); input.current?.focus(); }}><Icon name="plus" size={13} /></button>}{onShowApi && <button type="button" className="icon-button" aria-label="Show HTTP API" title="HTTP API (curl)" onClick={onShowApi}><Icon name="link" size={13} /></button>}<button type="button" className="icon-button" aria-label="Close SQL assistant" title="Close assistant" onClick={onClose}><Icon name="close" size={13} /></button></div></header>
@@ -97,7 +121,7 @@ export function SqlAssistant({ onShowApi, sql, getSql, source = "", title = "SQL
             const language = props?.className?.replace(/^language-/, "") ?? "";
             const text = Children.toArray(props?.children).filter(child => typeof child === "string").join("");
             const generated = suggestedSql(["```" + language, text, "```"].join("\n"));
-            return <div className="ai-code-block"><pre>{children}</pre>{generated && <div className="ai-response-actions"><button type="button" className="btn" disabled={!enabled} onClick={() => onUse(generated)}><Icon name="console" size={12} />Use {profile.language} in editor</button></div>}</div>;
+            return <div className="ai-code-block"><pre>{children}</pre>{generated && turn.mode === "write" && <div className="ai-response-actions"><button type="button" className="btn" disabled={!enabled} onClick={() => onUse(generated)}><Icon name="console" size={12} />Use {profile.language} in editor</button></div>}</div>;
           } }}>{turn.reply.content}</ReactMarkdown></div><div className="ai-response-actions"><button type="button" className="icon-button" aria-label={copied === index ? "Copied response" : "Copy response"} title={copied === index ? "Copied" : "Copy response"} onClick={() => void navigator.clipboard.writeText(turn.reply.content).then(() => setCopied(index)).catch(error => setFailure(errorText(error)))}><Icon name={copied === index ? "check" : "copy"} size={12} /></button></div></section>
         </div>;
       })}
@@ -112,9 +136,16 @@ export function SqlAssistant({ onShowApi, sql, getSql, source = "", title = "SQL
       {busy && <p role="status" className="tw:flex tw:items-center tw:gap-[8px] tw:text-label tw:text-muted-foreground"><span className="spinner" />{toolsRunning ? "Inspecting database…" : "Thinking…"}</p>}
     </div>
     <form className="ai-assistant-composer" onSubmit={event => { event.preventDefault(); void ask(); }}>
-      {modelsError && <div className="ai-model-warning"><span>Could not load models.</span><button type="button" className="text-button" aria-label="Open AI settings" onClick={onSettings}>Check settings</button></div>}
+      {modelsError && !router?.starting && <div className="ai-model-warning"><span>Could not load models.</span><button type="button" className="text-button" aria-label="Open AI settings" onClick={onSettings}>Check settings</button></div>}
+      <div className="ai-composer-top">
+        <div className="ai-mode-switch" role="group" aria-label="Assistant mode">
+          <button type="button" aria-pressed={mode === "ask"} disabled={busy} title="Answers questions with read-only lookups. Never changes your editor or data." onClick={() => chooseMode("ask")}>Ask</button>
+          <button type="button" aria-pressed={mode === "write"} disabled={busy} title={`Drafts ${profile.language} you can insert into the editor.`} onClick={() => chooseMode("write")}>Write</button>
+        </div>
+        <RouterBadge router={router} local={local} onStart={startRouter} />
+      </div>
       <div className="ai-composer-box">
-        <textarea ref={input} aria-label="Message AI assistant" value={prompt} disabled={busy || !enabled} onChange={event => setPrompt(event.target.value)} rows={2} placeholder={enabled ? `Ask about your ${profile.language} or database…` : "Open a console to start a conversation"} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void ask(); } }} />
+        <textarea ref={input} aria-label="Message AI assistant" value={prompt} disabled={busy || !enabled} onChange={event => setPrompt(event.target.value)} rows={2} placeholder={enabled ? mode === "ask" ? "Ask a question about your data…" : `Ask about your ${profile.language} or database…` : "Open a console to start a conversation"} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void ask(); } }} />
         <div className="ai-composer-footer"><SelectField className="ai-model-select tw:border-transparent tw:bg-transparent tw:px-[4px] tw:text-meta tw:text-muted-foreground" aria-label="Assistant model" title={route || "Choose a model"} value={route} onValueChange={setRoute} options={modelOptions} disabled={busy || modelsLoading || !modelOptions.length} placeholder={modelsLoading ? "Loading models…" : "Choose model"} />{busy ? <button type="button" className="btn ai-send-button" aria-label="Stop response" onClick={stop}><Icon name="close" size={13} />Stop</button> : <button type="submit" className="btn primary ai-send-button" disabled={!canAsk} title="Send message (Enter)">Send<Icon name="arrow" size={13} /></button>}</div>
       </div>
       <div className="ai-composer-meta"><details className="ai-context-options"><summary><Icon name="filter" size={12} />Context & tools<Icon name="chevronDown" size={10} /></summary><div><p className="ai-route-label" title={enabled ? `${title} · ${dialect.toUpperCase()}` : undefined}>{enabled ? `${title}${schema ? ` · ${schema}` : ""}` : "No SQL console selected"}</p><Check label="Allow read-only database tools" checked={allowTools} onChange={setAllowTools} /><Check label="Include selected schema structure" checked={includeSchema} onChange={setIncludeSchema} /><Note>{allowTools ? "Tool results and schema metadata may be sent to your AI provider. Queries return at most 25 rows." : "Database tools are off. Only your SQL, messages, and selected context are sent."}</Note></div></details><small>⇧Enter for newline</small></div>

@@ -212,8 +212,15 @@ async fn run_query(
     statement: String,
     schema: Option<String>,
     show_all: Option<bool>,
+    confirmed: Option<bool>,
 ) -> Result<QueryOutput, String> {
-    wb.run_with_limit(&statement, schema.as_deref(), show_all.unwrap_or(false)).await
+    wb.run_guarded(
+        &statement,
+        schema.as_deref(),
+        show_all.unwrap_or(false),
+        confirmed.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -332,7 +339,7 @@ async fn router_status(
     let mut status = tauri::async_runtime::spawn_blocking(move || router.status())
         .await
         .map_err(|e| e.to_string())??;
-    if !status.running {
+    if !status.running && !status.starting {
         let mut settings =
             rowcraft_ui_model::ai::load(&rowcraft_ui_model::ai::settings_path())?.settings;
         if let Some(base_url) = base_url {
@@ -340,6 +347,7 @@ async fn router_status(
         }
         if rowcraft_ui_model::ai::gateway_running(&settings).await? {
             status.running = true;
+            status.error = None;
             status.managed = false;
             status.version = None;
             let base_url = rowcraft_ui_model::ai::normalize(&settings)?.base_url;
@@ -369,14 +377,34 @@ async fn start_ai_router(
     router: State<'_, Arc<ai_router::RouterManager>>,
     base_url: String,
 ) -> Result<ai_router::RouterStatus, String> {
-    let current = router_status(Arc::clone(router.inner()), Some(base_url.clone())).await?;
+    ensure_router(Arc::clone(router.inner()), base_url).await
+}
+
+/// Starts the local router unless something already answers at `base_url`.
+async fn ensure_router(
+    router: Arc<ai_router::RouterManager>,
+    base_url: String,
+) -> Result<ai_router::RouterStatus, String> {
+    let current = router_status(Arc::clone(&router), Some(base_url.clone())).await?;
     if current.running {
         return Ok(current);
     }
-    let router = Arc::clone(router.inner());
     tauri::async_runtime::spawn_blocking(move || router.start(&base_url))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Starts the local router with the app, so the assistant is ready when it is opened. Only an
+/// installed router is started: launching the app never downloads anything. A failure is kept in
+/// the router status, which the assistant shows.
+async fn auto_start_router(router: Arc<ai_router::RouterManager>) {
+    let Ok(view) = rowcraft_ui_model::ai::load(&rowcraft_ui_model::ai::settings_path()) else {
+        return;
+    };
+    let base_url = view.settings.base_url;
+    if view.settings.auto_start && router.installed() && base_url.starts_with("http://") {
+        let _ = ensure_router(router, base_url).await;
+    }
 }
 
 /// One click: start the local router if needed, create its gateway key and choose a model.
@@ -386,14 +414,7 @@ async fn ai_auto_setup(
 ) -> Result<rowcraft_ui_model::ai::AiSettingsView, String> {
     let base_url =
         rowcraft_ui_model::ai::load(&rowcraft_ui_model::ai::settings_path())?.settings.base_url;
-    let current = router_status(Arc::clone(router.inner()), Some(base_url.clone())).await?;
-    if !current.running {
-        let router = Arc::clone(router.inner());
-        let url = base_url.clone();
-        tauri::async_runtime::spawn_blocking(move || router.start(&url))
-            .await
-            .map_err(|e| e.to_string())??;
-    }
+    ensure_router(Arc::clone(router.inner()), base_url).await?;
     rowcraft_ui_model::ai::prepare(&rowcraft_ui_model::ai::settings_path()).await
 }
 
@@ -658,10 +679,21 @@ pub fn run() {
             save_export,
             reveal_file,
         ])
+        .setup(|app| {
+            let router = Arc::clone(app.state::<Arc<ai_router::RouterManager>>().inner());
+            tauri::async_runtime::spawn(auto_start_router(router));
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("failed to build the Rowcraft desktop app")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                // Closing the window must not leave a statement running on the server.
+                let workbench = app.state::<Workbench>();
+                tauri::async_runtime::block_on(async {
+                    let limit = std::time::Duration::from_secs(3);
+                    let _ = tokio::time::timeout(limit, workbench.cancel_query()).await;
+                });
                 let _ = app.state::<Arc<ai_router::RouterManager>>().stop();
             }
         });

@@ -15,7 +15,7 @@ form, but nothing uses it yet. **Refused** = saved, and connecting fails with a 
 | Name | `name` | Applied (the key) |
 | Comment | `comment` | Saved |
 | Color | `color` (`#rrggbb`) | Saved |
-| Connection type | `connection_type` (free text) | Saved |
+| Connection type | `connection_type` (free text) | Applied: on `production` the desktop console confirms every change. Without a type, a name containing the word "prod" or "production" counts as production |
 | Driver | `driver` (catalog id), sets `dialect` | Applied |
 | Host, Port | `host`, `port` | Applied |
 | Authentication: User & Password / No auth / Windows credentials | `auth` | No auth: Applied (no password is sent). Windows credentials: Refused |
@@ -37,6 +37,7 @@ form, but nothing uses it yet. **Refused** = saved, and connecting fails with a 
 | Session control: single shared / dedicated / two sessions | `options.session_control` | Saved |
 | Single database mode | `options.single_database_mode` | Saved |
 | Time zone | `options.time_zone` | Saved |
+| Query time limit | `options.query_timeout_secs` | Applied to the desktop app, MCP server and HTTP API; not to `rowcraft query`. Unset means 30 seconds, 0 means no limit. See [Query safeguards](../README.md#query-safeguards) |
 | Run keep-alive query each N sec. | `options.keep_alive_secs`, `keep_alive_query` | Saved |
 | Auto-disconnect after N sec. | `options.auto_disconnect_secs` | Saved |
 | Startup script | `options.startup_script` | Applied (runs once after connecting; a failure names the script) |

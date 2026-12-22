@@ -152,3 +152,42 @@ it("renders a markdown table from the model as a real table", async () => {
   expect(within(response).getAllByRole("row")).toHaveLength(3);
   expect(within(response).getByRole("cell", { name: "NO-MORE" })).toBeTruthy();
 });
+
+const routerStatus = { installed: true, running: false, starting: false, error: null, version: "test", managed: false, pid: null, base_url: null };
+
+it("answers in Ask mode without offering to change the editor, and remembers the mode", async () => {
+  localStorage.clear();
+  const complete = vi.spyOn(api, "aiComplete").mockResolvedValue({ content: "There are 40 people.\n```sql\nSELECT count(*) FROM people\n```", model: "free-sql" });
+  const props = { sql: "", dialect: "pg", schema: "main", catalog: null, onClose: vi.fn(), onSettings: vi.fn(), onUse: vi.fn() };
+  const { unmount } = render(<SqlAssistant {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  fireEvent.change(screen.getByLabelText("Message AI assistant"), { target: { value: "How many people?" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByText("There are 40 people.");
+  expect(complete.mock.calls[0]?.[0][0]?.content).toContain("Never write statements that change data");
+  expect(screen.queryByRole("button", { name: "Use SQL in editor" })).toBeNull();
+  unmount();
+  render(<SqlAssistant {...props} />);
+  expect(screen.getByRole("button", { name: "Ask" }).getAttribute("aria-pressed")).toBe("true");
+  localStorage.clear();
+});
+
+it("shows a stopped router, starts it and then loads the models", async () => {
+  vi.mocked(api.aiModels).mockRejectedValueOnce(new Error("Gateway unavailable"));
+  vi.spyOn(api, "aiRouterStatus").mockResolvedValue(routerStatus);
+  const start = vi.spyOn(api, "startAiRouter").mockResolvedValue({ ...routerStatus, running: true, managed: true });
+  render(<SqlAssistant sql="" dialect="pg" schema="main" catalog={null} onClose={vi.fn()} onSettings={vi.fn()} onUse={vi.fn()} />);
+  await screen.findByText("Could not load models.");
+  fireEvent.click(await screen.findByRole("button", { name: "Start 9router" }));
+  await screen.findByText("9router running");
+  expect(start).toHaveBeenCalledWith("http://localhost:20128/v1");
+  await waitFor(() => expect(screen.queryByText("Could not load models.")).toBeNull());
+});
+
+it("explains why the router failed to start", async () => {
+  vi.spyOn(api, "aiRouterStatus").mockResolvedValue({ ...routerStatus, error: "Install Node.js 22" });
+  render(<SqlAssistant sql="" dialect="pg" schema="main" catalog={null} onClose={vi.fn()} onSettings={vi.fn()} onUse={vi.fn()} />);
+  const badge = await screen.findByText("9router failed");
+  expect(badge.closest(".router-badge")?.getAttribute("title")).toBe("Install Node.js 22");
+});

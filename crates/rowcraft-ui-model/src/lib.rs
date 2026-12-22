@@ -11,6 +11,7 @@ pub mod drivers;
 pub mod jdbc_file;
 mod query_preview;
 pub mod result;
+pub mod safety;
 pub mod source_form;
 pub mod source_properties;
 pub mod sqlite_file;

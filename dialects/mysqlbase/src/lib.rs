@@ -12,7 +12,9 @@ use async_trait::async_trait;
 use futures_util::TryStreamExt;
 use mysql_async::{Conn, Opts, OptsBuilder, Row, SslOpts, prelude::Queryable};
 use rowcraft_config::{DataSourceConfig, SslMode};
-use rowcraft_dialect::{CancelHandle, Connection, Error, IntrospectScope, Result, ResultSet, Value};
+use rowcraft_dialect::{
+    CancelHandle, Connection, Error, IntrospectScope, Result, ResultSet, Value,
+};
 use rowcraft_model::Catalog;
 
 /// The two servers differ in a handful of `information_schema` columns.

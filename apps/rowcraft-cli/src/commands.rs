@@ -30,9 +30,9 @@ fn exit_code(e: &rowcraft_core::Error) -> u8 {
         rowcraft_core::Error::Config(_) => EXIT_USAGE,
         rowcraft_core::Error::Ssh(_) => EXIT_CONNECTION,
         rowcraft_core::Error::Dialect(D::Connect(_)) => EXIT_CONNECTION,
-        rowcraft_core::Error::Dialect(D::Query(_)) | rowcraft_core::Error::Cancelled => {
-            EXIT_STATEMENT
-        }
+        rowcraft_core::Error::Dialect(D::Query(_))
+        | rowcraft_core::Error::Cancelled
+        | rowcraft_core::Error::TimedOut(_) => EXIT_STATEMENT,
         rowcraft_core::Error::Dialect(D::NotImplemented(_) | D::UnknownDialect(_)) => EXIT_USAGE,
     }
 }

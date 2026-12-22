@@ -35,7 +35,7 @@ function defaultDraft(): Draft {
     host: "localhost", port: "", database: "", user: "", password_env: "", password: "", url: "",
     auth: "user-password", read_only: false, transaction: "auto", isolation: "database-default",
     switch_schema: "automatic", session_control: "single", single_database_mode: false,
-    time_zone: "", keep_alive_secs: "", keep_alive_query: "", auto_disconnect_secs: "",
+    time_zone: "", keep_alive_secs: "", query_timeout_secs: "", keep_alive_query: "", auto_disconnect_secs: "",
     startup_script: "", auto_sync: true, load_sources: "all-excl-system", warn_outdated: true,
     level: "auto", external_data_file: "", ssl_mode: "auto", ca_file: "", cert_file: "",
     key_file: "", key_password_env: "", key_password: "", schema_pattern: "", object_filter: "", properties: "",
@@ -213,6 +213,7 @@ export function installMock(): void {
         return `select * from "${String(args.schema)}"."${String(args.table)}" limit 1000`;
       case "run_query": {
         const statement = String(args.statement);
+        if (!args.confirmed && /^\s*(drop|truncate|delete(?!.*where))/i.test(statement)) throw "Confirmation required: This statement permanently removes data.";
         // `sleep` in a statement makes it run for a minute, to try cancelling.
         if (await queryTime(/sleep/i.test(statement) ? 60_000 : 250)) throw "Query cancelled.";
         if (/error/i.test(statement)) throw `query failed: syntax error near "error" in ${statement}`;

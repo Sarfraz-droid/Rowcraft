@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
+        Mutex, TryLockError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -19,6 +19,10 @@ pub const ROUTER_VERSION: &str = "0.5.104";
 pub struct RouterStatus {
     pub installed: bool,
     pub running: bool,
+    /// Being installed or started; `running` turns true once it accepts connections.
+    pub starting: bool,
+    /// Why the last start failed.
+    pub error: Option<String>,
     pub version: Option<&'static str>,
     pub managed: bool,
     pub pid: Option<u32>,
@@ -36,6 +40,25 @@ pub struct RouterManager {
     directory: PathBuf,
     running: Mutex<Running>,
     cancelling: AtomicBool,
+    /// Calls of [`RouterManager::start`] in progress; they hold `running` for as long as it takes.
+    starting: AtomicUsize,
+    last_error: Mutex<Option<String>>,
+}
+
+/// Counts a start as in progress until it returns.
+struct Starting<'m>(&'m AtomicUsize);
+
+impl<'m> Starting<'m> {
+    fn new(count: &'m AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl RouterManager {
@@ -44,6 +67,8 @@ impl RouterManager {
             directory,
             running: Mutex::new(Running::default()),
             cancelling: AtomicBool::new(false),
+            starting: AtomicUsize::new(0),
+            last_error: Mutex::new(None),
         }
     }
 
@@ -51,7 +76,7 @@ impl RouterManager {
         self.directory.join("node_modules/9router/app/custom-server.js")
     }
 
-    fn installed(&self) -> bool {
+    pub fn installed(&self) -> bool {
         self.server().exists()
             && self.directory.join("node_modules/sql.js/dist/sql-wasm.wasm").exists()
             && std::fs::read_to_string(self.directory.join("installed-version"))
@@ -59,8 +84,22 @@ impl RouterManager {
     }
 
     pub fn status(&self) -> Result<RouterStatus, String> {
-        let mut running =
-            self.running.lock().map_err(|_| "Router state is unavailable.".to_owned())?;
+        loop {
+            // A start keeps the lock for up to minutes, so report it instead of waiting for it.
+            if self.starting.load(Ordering::SeqCst) > 0 {
+                return self.describe(&mut Running::default(), true);
+            }
+            match self.running.try_lock() {
+                Ok(mut running) => return self.describe(&mut running, false),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
+                Err(TryLockError::Poisoned(_)) => {
+                    return Err("Router state is unavailable.".into());
+                }
+            }
+        }
+    }
+
+    fn describe(&self, running: &mut Running, starting: bool) -> Result<RouterStatus, String> {
         if let Some(child) = &mut running.child {
             if child.try_wait().map_err(|e| e.to_string())?.is_some() {
                 running.child = None;
@@ -70,6 +109,8 @@ impl RouterManager {
         Ok(RouterStatus {
             installed: self.installed(),
             running: running.child.is_some(),
+            starting,
+            error: self.last_error.lock().ok().and_then(|error| error.clone()),
             version: Some(ROUTER_VERSION),
             managed: running.child.is_some(),
             pid: running.child.as_ref().map(Child::id),
@@ -77,8 +118,26 @@ impl RouterManager {
         })
     }
 
+    /// Starts the router, or returns once a start already in progress has finished.
     pub fn start(&self, base_url: &str) -> Result<RouterStatus, String> {
+        let _starting = Starting::new(&self.starting);
+        let mut running =
+            self.running.lock().map_err(|_| "Router state is unavailable.".to_owned())?;
         self.cancelling.store(false, Ordering::SeqCst);
+        if let Ok(mut error) = self.last_error.lock() {
+            *error = None;
+        }
+        let outcome = self.start_locked(&mut running, base_url);
+        if let (Err(message), Ok(mut error)) = (&outcome, self.last_error.lock()) {
+            // Stopping it on purpose is not a failure.
+            if !self.cancelling.load(Ordering::SeqCst) {
+                *error = Some(message.clone());
+            }
+        }
+        outcome
+    }
+
+    fn start_locked(&self, running: &mut Running, base_url: &str) -> Result<RouterStatus, String> {
         let settings = rowcraft_ui_model::ai::normalize(&rowcraft_ui_model::ai::AiSettings {
             base_url: base_url.into(),
             ..Default::default()
@@ -91,17 +150,12 @@ impl RouterManager {
             return Err("The managed router uses http://127.0.0.1:<port>/v1. Remote gateways can be connected without starting a local router.".into());
         }
         let port = url.port_or_known_default().ok_or("Choose a port for the local router.")?;
-        let current = self.status()?;
+        let current = self.describe(running, false)?;
         if current.running {
             if current.base_url.as_deref() == Some(&format!("http://127.0.0.1:{port}/v1")) {
                 return Ok(current);
             }
             return Err("Stop the current router before changing its port.".into());
-        }
-        let mut running =
-            self.running.lock().map_err(|_| "Router state is unavailable.".to_owned())?;
-        if running.child.is_some() {
-            return Err("The router is already starting.".into());
         }
         let address = SocketAddr::from(([127, 0, 0, 1], port));
         if TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok() {
@@ -246,8 +300,7 @@ impl RouterManager {
         }
         running.child = Some(child);
         running.port = Some(port);
-        drop(running);
-        self.status()
+        self.describe(running, false)
     }
 
     pub fn external_pid(base_url: &str) -> Result<Option<u32>, String> {
@@ -456,6 +509,21 @@ mod tests {
         let _ = other.kill();
         let _ = other.wait();
         assert!(unrelated_is_running);
+    }
+
+    #[test]
+    fn status_reports_a_start_in_progress_and_the_last_failure_without_blocking() {
+        let manager = RouterManager::new(std::env::temp_dir().join("rowcraft-router-status-test"));
+        {
+            let _starting = Starting::new(&manager.starting);
+            let _held = manager.running.lock().expect("state");
+            let status = manager.status().expect("status");
+            assert!(status.starting && !status.running);
+        }
+        assert!(manager.start("https://example.com/v1").is_err());
+        let status = manager.status().expect("status");
+        assert!(!status.starting && !status.running);
+        assert!(status.error.is_some_and(|error| error.contains("managed router")));
     }
 
     #[test]

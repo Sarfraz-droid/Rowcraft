@@ -107,6 +107,7 @@ impl From<rowcraft_core::Error> for Failure {
                 (StatusCode::NOT_IMPLEMENTED, "unsupported")
             }
             C::Cancelled => (StatusCode::CONFLICT, "cancelled"),
+            C::TimedOut(_) => (StatusCode::REQUEST_TIMEOUT, "timeout"),
         };
         Self::new(status, kind, e)
     }

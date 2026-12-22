@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use rowcraft_config::DataSourceConfig;
 use rowcraft_dialect::{
-    Capabilities, Connection, Dialect, DialectFamily, DialectId, Error, IntrospectScope, Result,
-    ResultSet, Value,
+    CancelHandle, Capabilities, Connection, Dialect, DialectFamily, DialectId, Error,
+    IntrospectScope, Result, ResultSet, Value,
 };
 use rowcraft_model::Catalog;
 use rusqlite::{OpenFlags, fallible_iterator::FallibleIterator, types::ValueRef};
@@ -34,7 +34,7 @@ impl Dialect for SqliteDialect {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { transactions: true, ..Capabilities::default() }
+        Capabilities { transactions: true, cancel: true, ..Capabilities::default() }
     }
 
     fn connects(&self) -> bool {
@@ -63,7 +63,8 @@ impl Dialect for SqliteDialect {
         .await
         .map_err(|e| Error::Connect(e.to_string()))?
         .map_err(|e| Error::Connect(e.to_string()))?;
-        Ok(Box::new(SqliteConnection { inner: Arc::new(Mutex::new(conn)) }))
+        let interrupt = Arc::new(SqliteCancel(conn.get_interrupt_handle()));
+        Ok(Box::new(SqliteConnection { inner: Arc::new(Mutex::new(conn)), interrupt }))
     }
 
     async fn introspect(
@@ -85,10 +86,32 @@ fn expand_home(path: &str) -> String {
 #[derive(Debug)]
 struct SqliteConnection {
     inner: Arc<Mutex<rusqlite::Connection>>,
+    interrupt: Arc<SqliteCancel>,
+}
+
+/// Interrupts the statement running on the blocking thread, which nothing else can stop.
+struct SqliteCancel(rusqlite::InterruptHandle);
+
+impl std::fmt::Debug for SqliteCancel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SqliteCancel")
+    }
+}
+
+#[async_trait]
+impl CancelHandle for SqliteCancel {
+    async fn cancel(&self) -> Result<()> {
+        self.0.interrupt();
+        Ok(())
+    }
 }
 
 #[async_trait]
 impl Connection for SqliteConnection {
+    fn cancel_handle(&self) -> Option<Arc<dyn CancelHandle>> {
+        Some(self.interrupt.clone())
+    }
+
     async fn query_limited(&mut self, statement: &str, max_rows: usize) -> Result<ResultSet> {
         let inner = Arc::clone(&self.inner);
         let sql = statement.to_owned();

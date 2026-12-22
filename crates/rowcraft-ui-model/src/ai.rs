@@ -19,6 +19,8 @@ pub struct AiSettings {
     pub base_url: String,
     pub model: String,
     pub fallback_models: Vec<String>,
+    /// Start the installed local router when the app opens.
+    pub auto_start: bool,
 }
 
 impl Default for AiSettings {
@@ -27,6 +29,7 @@ impl Default for AiSettings {
             base_url: "http://127.0.0.1:20128/v1".into(),
             model: String::new(),
             fallback_models: vec![],
+            auto_start: true,
         }
     }
 }
@@ -204,6 +207,7 @@ pub fn normalize(settings: &AiSettings) -> Result<AiSettings, String> {
         base_url: url.to_string().trim_end_matches('/').to_owned(),
         model,
         fallback_models: fallbacks,
+        auto_start: settings.auto_start,
     })
 }
 
@@ -322,7 +326,8 @@ pub async fn models(
             .send()
             .await
             .map_err(|_| {
-                "Could not reach the AI gateway. Use Set up automatically in AI settings.".to_owned()
+                "Could not reach the AI gateway. Use Set up automatically in AI settings."
+                    .to_owned()
             })?;
     if !response.status().is_success() {
         return Err(format!(
@@ -530,6 +535,7 @@ fn route(settings: &AiSettings, spare: Vec<String>) -> AiSettings {
         base_url: settings.base_url.clone(),
         model: models.next().unwrap_or_default(),
         fallback_models: models.collect(),
+        auto_start: settings.auto_start,
     }
 }
 
@@ -755,10 +761,12 @@ mod tests {
                 "free/backup".into(),
                 "".into(),
             ],
+            auto_start: false,
         })
         .expect("valid local settings");
         assert_eq!(settings.base_url, "http://127.0.0.1:20128/v1");
         assert_eq!(settings.fallback_models, ["free/backup"]);
+        assert!(!settings.auto_start, "the choice survives saving");
     }
 
     #[test]
@@ -995,13 +1003,17 @@ mod tests {
     fn spares_take_one_model_per_other_provider() {
         let settings = AiSettings { model: "cc/sonnet".into(), ..Default::default() };
         let listed = [
-            "cc/opus", "mmf/auto", "oc/a-free", "oc/b-free", "oc/c-free", "x/one", "y/two", "z/three",
+            "cc/opus",
+            "mmf/auto",
+            "oc/a-free",
+            "oc/b-free",
+            "oc/c-free",
+            "x/one",
+            "y/two",
+            "z/three",
         ]
         .map(String::from);
-        assert_eq!(
-            pick_spares(&settings, &listed),
-            ["mmf/auto", "oc/a-free", "x/one", "y/two"]
-        );
+        assert_eq!(pick_spares(&settings, &listed), ["mmf/auto", "oc/a-free", "x/one", "y/two"]);
     }
 
     #[tokio::test]
